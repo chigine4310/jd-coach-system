@@ -29,7 +29,8 @@ import {
   TrendingUp, Contact, Users, Wallet, Check, CalendarDays, Edit2, Trash2, 
   FileJson, DollarSign, Save, X, Cloud, CheckCircle2,
   Timer, LogIn, LogOut, CalendarOff, CheckSquare, XSquare, Receipt,
-  ChevronLeft, ChevronRight, CalendarCheck, ListTodo, MessageSquarePlus, Send, CheckCircle
+  ChevronLeft, ChevronRight, CalendarCheck, ListTodo, MessageSquarePlus, Send, CheckCircle,
+  GraduationCap, Award, Eye, EyeOff, KeyRound, Lock
 } from 'lucide-react';
 
 const firebaseConfig = {
@@ -79,7 +80,9 @@ const CONFIG = {
   vatRate: 0.05,            
   corporateTaxRate: 0.20,   
   avgClassPrice: 2300,
-  sleeperDaysWarning: 30    
+  sleeperDaysWarning: 30,
+  annualTrainingSubsidy: 8000,
+  trainingSubsidyRate: 0.50
 };
 
 const TAIWAN_HOLIDAYS = {
@@ -117,32 +120,6 @@ const LEAVE_TYPES = {
   'typhoon': { label: '颱風假', rate: 0.0, advanceDays: 0, notice: '依政府停班停課公告為準，免扣薪', color: 'text-cyan-600 bg-cyan-50 border-cyan-200' }
 };
 
-// 常見請款項目分類定義
-const EXPENSE_CATEGORIES = [
-  { id: '進修補助', label: '進修補助 (限正職)', formalOnly: true, color: 'bg-indigo-100 text-indigo-700 border-indigo-200', barColor: 'bg-indigo-500' },
-  { id: '器材耗材', label: '器材耗材 (滾筒/貼布/酒精等)', formalOnly: false, color: 'bg-amber-100 text-amber-700 border-amber-200', barColor: 'bg-amber-500' },
-  { id: '店務水電/修繕', label: '店務水電/修繕 (濾心/清潔/維修)', formalOnly: false, color: 'bg-sky-100 text-sky-700 border-sky-200', barColor: 'bg-sky-500' },
-  { id: '學員活動/茶點', label: '學員活動/茶點 (飲水/講座點心)', formalOnly: false, color: 'bg-emerald-100 text-emerald-700 border-emerald-200', barColor: 'bg-emerald-500' },
-  { id: '交通/出差雜支', label: '交通/出差雜支 (停車/車資/外派)', formalOnly: false, color: 'bg-fuchsia-100 text-fuchsia-700 border-fuchsia-200', barColor: 'bg-fuchsia-500' },
-  { id: '行銷/印刷文宣', label: '行銷/印刷文宣 (名片/海報/廣告)', formalOnly: false, color: 'bg-rose-100 text-rose-700 border-rose-200', barColor: 'bg-rose-500' },
-  { id: '其他雜支', label: '其他雜支', formalOnly: false, color: 'bg-slate-100 text-slate-600 border-slate-200', barColor: 'bg-slate-500' }
-];
-
-const isFormalEmployeeType = (type) => type === 'formal' || type === 'formalA' || type === 'formalB';
-
-// 依上課時數換算運動員專案對應之正常課程原價（教練抽成基準，優惠由公司吸收）
-const getAthleteOriginalPrice = (classDuration) => {
-  const match = typeof classDuration === 'string' ? classDuration.match(/(\d+)min/) : null;
-  const mins = match ? Number(match[1]) : 90;
-  if (mins <= 30) return 900;
-  if (mins === 60) return 1800;
-  if (mins === 90) return 2500;
-  if (mins === 120) return 3400;
-  if (mins === 150) return 4300;
-  if (mins > 90) return 2500 + Math.round(((mins - 90) / 30) * 900);
-  return Math.round((mins / 60) * 1800);
-};
-
 const formatClasses = (num) => Number.isInteger(num) ? num : Number(num.toFixed(1));
 
 const getCoachTypeLabel = (type) => {
@@ -167,6 +144,18 @@ const getBaseSalaryDefaults = (type) => {
   return 0;
 };
 
+const isTempCoach = (type) => ['temp', 'tempA', 'tempB'].includes(type);
+const isFormalCoach = (type) => ['formal', 'formalA', 'formalB'].includes(type);
+
+// 承攬員工單月實際完課階梯獎金 (滿10堂+1000、滿20堂+2500、滿30堂+5000)
+const getTempTierBonus = (type, totalClasses) => {
+  if (!isTempCoach(type)) return 0;
+  if (totalClasses >= 30) return 5000;
+  if (totalClasses >= 20) return 2500;
+  if (totalClasses >= 10) return 1000;
+  return 0;
+};
+
 const getLaborBracket = (pay) => {
   const brackets = [27470, 28590, 30300, 31800, 33300, 34800, 36300, 38200, 40100, 42000, 43900, 45800];
   return brackets.find(b => b >= pay) || 45800;
@@ -188,7 +177,13 @@ const App = () => {
   const [showBossPassword, setShowBossPassword] = useState(false);
   const [showCoachSelect, setShowCoachSelect] = useState(false);
   const [selectedCoachId, setSelectedCoachId] = useState('');
+  const [coachPassword, setCoachPassword] = useState('');
+  const [coachConfirmPassword, setCoachConfirmPassword] = useState('');
   const [loggedInCoachId, setLoggedInCoachId] = useState(null);
+  const [isBossImpersonating, setIsBossImpersonating] = useState(false);
+  const [showResignedEmployees, setShowResignedEmployees] = useState(false);
+  const [showChangePasswordModal, setShowChangePasswordModal] = useState(false);
+  const [newPasswordForm, setNewPasswordForm] = useState({ current: '', next: '', confirm: '', error: '' });
   const [isRegistering, setIsRegistering] = useState(false);
   const [authError, setAuthError] = useState('');
 
@@ -211,13 +206,6 @@ const App = () => {
   const [collectionEndDate, setCollectionEndDate] = useState(getLocalDateString());
   const [summaryMonth, setSummaryMonth] = useState(getLocalMonthString());
   const [syncStatus, setSyncStatus] = useState('idle');
-  const [importFeedback, setImportFeedback] = useState(null);
-  const [expenseFeedback, setExpenseFeedback] = useState(null);
-  const [eduSaveFeedback, setEduSaveFeedback] = useState(null);
-
-  // 正職年度進修補助額度設定（正式 A / 正式 B）
-  const [eduSubsidyConfig, setEduSubsidyConfig] = useState({ formalA: 0, formalB: 0 });
-  const [eduSubsidyForm, setEduSubsidyForm] = useState({ formalA: '0', formalB: '0' });
 
   const [logQueryType, setLogQueryType] = useState('date');
   const [logQueryDate, setLogQueryDate] = useState(getLocalDateString());
@@ -231,7 +219,6 @@ const App = () => {
   const [editingSalaryAdj, setEditingSalaryAdj] = useState(null);
   const [editingTask, setEditingTask] = useState(null);
   const [editingRecord, setEditingRecord] = useState(null);
-  const [editingLeave, setEditingLeave] = useState(null);
   const [confirmModal, setConfirmModal] = useState({ isOpen: false, type: 'danger', title: '', message: '', action: null });
   const [aiModal, setAiModal] = useState({ isOpen: false, title: '', content: '', isLoading: false });
   const [showPayslipModal, setShowPayslipModal] = useState(false);
@@ -242,7 +229,7 @@ const App = () => {
   const [taskFilter, setTaskFilter] = useState('todo'); // 'todo' | 'assigned_by_me' | 'completed'
   const [replyInputs, setReplyInputs] = useState({});
 
-  const [newEmp, setNewEmp] = useState({ name: '', xValue: '', type: 'formalA', isBossNoPay: false, baseSalary: '', startDate: getLocalDateString(), projectTitle: '', promotionDate: '', prePromotionType: '' });
+  const [newEmp, setNewEmp] = useState({ name: '', xValue: '', type: 'formalA', isBossNoPay: false, baseSalary: '', startDate: getLocalDateString(), projectTitle: '', promotionDate: '', prePromotionType: '', loginPassword: '', isResigned: false });
   const [newCust, setNewCust] = useState({ 
     name: '', birthday: '', gender: '不透露', occupation: '', remaining: '0', 
     joinDate: getLocalDateString(), referrerId: '', referredByCustomerId: '',
@@ -254,8 +241,10 @@ const App = () => {
   });
 
   const [expenseData, setExpenseData] = useState({
-    employeeId: '', date: getLocalDateString(), category: '器材耗材', item: '', amount: '', invoiceType: '電子發票', invoiceTypeOther: ''
+    employeeId: '', date: getLocalDateString(), item: '', amount: '', invoiceType: '電子發票', invoiceTypeOther: '', category: 'general', courseTotalFee: ''
   });
+  const [trainingSubsidyYear, setTrainingSubsidyYear] = useState(getLocalDateString().slice(0, 4));
+  const [expenseError, setExpenseError] = useState('');
   
   const [makeupData, setMakeupData] = useState({ date: getLocalDateString(), clockInTime: '', clockOutTime: '', reason: '' });
 
@@ -386,7 +375,6 @@ const App = () => {
     const adjRef = collection(db, 'artifacts', appId, 'public', 'data', 'salary_adjustments');
     const invRef = collection(db, 'artifacts', appId, 'public', 'data', 'inventory');
     const tasksRef = collection(db, 'artifacts', appId, 'public', 'data', 'tasks');
-    const eduSettingsRef = doc(db, 'artifacts', appId, 'public', 'data', 'system_settings', 'education_subsidy');
     
     let loadedCount = 0;
     const checkLoaded = () => { loadedCount++; if (loadedCount >= 3) setIsDataLoaded(true); };
@@ -400,17 +388,8 @@ const App = () => {
     const unsubAdj = onSnapshot(adjRef, (s) => { setMonthlyAdjustments(s.docs.map(d => ({ id: d.id, ...d.data() }))); }, (err) => console.error(err));
     const unsubInv = onSnapshot(invRef, (s) => { setInventoryData(s.docs.map(d => ({ id: d.id, ...d.data() }))); }, (err) => console.error(err));
     const unsubTasks = onSnapshot(tasksRef, (s) => { setTasks(s.docs.map(d => ({ id: d.id, ...d.data() }))); }, (err) => console.error(err));
-    const unsubEdu = onSnapshot(eduSettingsRef, (snap) => {
-      if (snap.exists()) {
-        const data = snap.data();
-        const fA = Number(data.formalA) || 0;
-        const fB = Number(data.formalB) || 0;
-        setEduSubsidyConfig({ formalA: fA, formalB: fB });
-        setEduSubsidyForm({ formalA: String(fA), formalB: String(fB) });
-      }
-    }, (err) => console.error(err));
     
-    return () => { unsubEmp(); unsubLog(); unsubCust(); unsubAtt(); unsubLeave(); unsubExp(); unsubAdj(); unsubInv(); unsubTasks(); unsubEdu(); };
+    return () => { unsubEmp(); unsubLog(); unsubCust(); unsubAtt(); unsubLeave(); unsubExp(); unsubAdj(); unsubInv(); unsubTasks(); };
   }, [user]);
 
   useEffect(() => {
@@ -498,17 +477,17 @@ const App = () => {
       classPay = 500;
     } else if (log.classDuration === 'athlete_buy') {
       classPay = 0;
+    } else if (isNewAthlete) {
+      classPay = rawClsCount * 250;
+    } else if (isOldAthlete) {
+      classPay = rawClsCount * 750;
     } else {
-        // 運動員專案比照正常課程原價計算教練抽成（60m=$1800、90m=$2500、120m=$3400），優惠由公司吸收
         const X = log.specialEventType?.startsWith('出差任務') ? 2500 : (
-            isAthlete ? getAthleteOriginalPrice(log.classDuration) : (
-                log.classFee ? Number(log.classFee) : (
-                    log.classDuration === '2p_120min' ? 4000 :
-                    log.classDuration === '150min' ? 4300 :
-                    log.classDuration === '120min' ? 3400 :
-                    log.classDuration === '60min' || log.classDuration === 'overtime60min' ? 1800 : 
-                    log.classDuration === 'overtime30min' ? 900 : 2500
-                )
+            log.classFee ? Number(log.classFee) : (
+                log.classDuration === '150min' ? 4300 :
+                log.classDuration === '120min' ? 3400 :
+                log.classDuration === '60min' || log.classDuration === 'overtime60min' ? 1800 : 
+                log.classDuration === 'overtime30min' ? 900 : 2500
             )
         ); 
         
@@ -608,7 +587,12 @@ const App = () => {
     const managerAllowance = Number(customAdj.managerAllowance) || 0;
     const otherAllowance = Number(customAdj.otherAllowance) || 0;
 
-    const grossSalary = Math.round(finalBaseSalary + totalClassPay + totalBonus + totalRef + totalEventSupport + totalTransportFee + professionalAllowance + projectBonus + managerAllowance + otherAllowance);
+    // 承攬員工單月實際完課階梯獎金 (須符合基本品質門檻：無客訴、紀錄準時、無臨時無故請假)
+    const tempTierBonusPotential = getTempTierBonus(emp.type, totalClasses);
+    const tempQualityPass = customAdj.tempQualityPass !== false;
+    const tempTierBonus = tempQualityPass ? tempTierBonusPotential : 0;
+
+    const grossSalary = Math.round(finalBaseSalary + totalClassPay + totalBonus + totalRef + totalEventSupport + totalTransportFee + professionalAllowance + projectBonus + managerAllowance + otherAllowance + tempTierBonus);
     
     let typeLabel = getCoachTypeLabel(emp.type);
     
@@ -616,6 +600,7 @@ const App = () => {
        totalClasses, grossSalary, totalRef, totalBonus, totalEventSupport, totalTransportFee, 
        typeLabel, baseSalary: finalBaseSalary, originalBaseSalary: baseSalary, leaveDeduction: Math.round(leaveDeduction),
        professionalAllowance, projectBonus, managerAllowance, otherAllowance,
+       tempTierBonus, tempTierBonusPotential, tempQualityPass,
        supplementaryHealthIns: Number(customAdj.supplementaryHealthIns) || 0,
        otherDeduction: Number(customAdj.otherDeduction) || 0
     };
@@ -666,7 +651,6 @@ const App = () => {
             classRev = Number(log.classes) * 750;
         } else {
             const X = log.classFee ? Number(log.classFee) : (
-                log.classDuration === '2p_120min' ? 4000 :
                 log.classDuration === '150min' ? 4300 :
                 log.classDuration === '120min' ? 3400 :
                 log.classDuration === '60min' || log.classDuration === 'overtime60min' ? 1800 : 
@@ -739,7 +723,6 @@ const App = () => {
             logRev = Number(log.classes) * 750;
         } else {
             const X = log.classFee ? Number(log.classFee) : (
-                log.classDuration === '2p_120min' ? 4000 :
                 log.classDuration === '150min' ? 4300 :
                 log.classDuration === '120min' ? 3400 :
                 log.classDuration === '60min' || log.classDuration === 'overtime60min' ? 1800 : 
@@ -840,6 +823,7 @@ const App = () => {
     });
 
     const customerStats = {};
+    const validMonthlyClassesByCoach = {};
     let totalRevenue = 0;
     let totalClassesGlobal = 0;
     const paymentMethodsCounts = {};
@@ -900,7 +884,6 @@ const App = () => {
             classCashRev = classes * 750;
         } else {
             const X = log.classFee ? Number(log.classFee) : (
-                log.classDuration === '2p_120min' ? 4000 :
                 log.classDuration === '150min' ? 4300 :
                 log.classDuration === '120min' ? 3400 :
                 log.classDuration === '60min' || log.classDuration === 'overtime60min' ? 1800 : 
@@ -936,6 +919,12 @@ const App = () => {
         coachStats[teacherId].transportFee += transportFee;
         coachStats[teacherId].classIncome += (logPayMap[log.id] || 0); 
         coachStats[teacherId].customers.add(log.customerName);
+
+        if (log.date && validClasses > 0) {
+          const logMonth = log.date.slice(0, 7);
+          if (!validMonthlyClassesByCoach[teacherId]) validMonthlyClassesByCoach[teacherId] = {};
+          validMonthlyClassesByCoach[teacherId][logMonth] = (validMonthlyClassesByCoach[teacherId][logMonth] || 0) + validClasses;
+        }
       }
 
       if (matchedCust && customerStats[matchedCust.id]) {
@@ -1004,6 +993,17 @@ const App = () => {
       const otherAllowance = Number(customAdj.otherAllowance) || 0;
       const suppHealth = Number(customAdj.supplementaryHealthIns) || 0;
       const otherDed = Number(customAdj.otherDeduction) || 0;
+
+      // 依區間內各自然月計算承攬員工階梯完課獎金
+      let tempTierBonus = 0;
+      if (isTempCoach(coach.type) && validMonthlyClassesByCoach[coach.id]) {
+        Object.entries(validMonthlyClassesByCoach[coach.id]).forEach(([mKey, mClasses]) => {
+          const mAdj = monthlyAdjustments.find(a => a.id === `${coach.id}_${mKey}`) || {};
+          if (mAdj.tempQualityPass !== false) {
+            tempTierBonus += getTempTierBonus(coach.type, mClasses);
+          }
+        });
+      }
       
       let defaultBase = isBoss ? 0 : (coach.baseSalary !== undefined && coach.baseSalary !== '' ? Number(coach.baseSalary) : getBaseSalaryDefaults(coach.type));
       let baseSalary = (customBaseSalaries[coach.id] !== undefined ? customBaseSalaries[coach.id] : defaultBase) * monthDiff;
@@ -1019,7 +1019,7 @@ const App = () => {
       baseSalary = Math.max(0, Math.round(baseSalary - leaveDeduction));
 
       let classIncome = coach.classIncome || 0;
-      let grossPay = Math.round(baseSalary + classIncome + salesBonus + refBonus + eventSupportPay + transportFee + professionalAllowance + projectBonus + managerAllowance + otherAllowance);
+      let grossPay = Math.round(baseSalary + classIncome + salesBonus + refBonus + eventSupportPay + transportFee + professionalAllowance + projectBonus + managerAllowance + otherAllowance + tempTierBonus);
       const isCompany = customIsCompany[coach.id] || false;
 
       let laborInsEmp = 0, healthInsEmp = 0, tax = 0, invoiceVat = 0;
@@ -1058,7 +1058,7 @@ const App = () => {
       return {
         ...coach,
         baseSalary, classIncome, salesBonus, refBonus, eventSupportPay, transportFee,
-        professionalAllowance, projectBonus, managerAllowance, otherAllowance,
+        professionalAllowance, projectBonus, managerAllowance, otherAllowance, tempTierBonus,
         suppHealth, otherDed,
         grossPay, laborInsEmp, healthInsEmp, tax, invoiceVat, isCompany, netPay,
         laborInsCorp, healthInsCorp, pensionCorp, totalCorpCost
@@ -1069,51 +1069,9 @@ const App = () => {
     const companyVatPayable = finalTotalRevenue - companyNetRevenue;
     const companyGrossProfit = companyNetRevenue - totalPayrollCorpCost;
     
-    const rangeExpenses = expenses.filter(e => (!filterStartDate || e.date >= filterStartDate) && (!filterEndDate || e.date <= filterEndDate));
-    const approvedExpensesList = rangeExpenses.filter(e => e.status === 'approved');
-    const pendingExpensesList = rangeExpenses.filter(e => e.status === 'pending');
-
-    const approvedExpensesTotal = approvedExpensesList.reduce((sum, e) => sum + Number(e.amount || 0), 0);
-    const pendingExpensesTotal = pendingExpensesList.reduce((sum, e) => sum + Number(e.amount || 0), 0);
-    const approvedEduExpensesTotal = approvedExpensesList
-      .filter(e => e.category === '進修補助')
+    const approvedExpensesTotal = expenses
+      .filter(e => e.status === 'approved' && (!filterStartDate || e.date >= filterStartDate) && (!filterEndDate || e.date <= filterEndDate))
       .reduce((sum, e) => sum + Number(e.amount || 0), 0);
-
-    // 依請款分類統計區間已核准花費
-    const expenseByCategoryMap = {};
-    approvedExpensesList.forEach(exp => {
-      const cat = exp.category || '其他雜支';
-      if (!expenseByCategoryMap[cat]) {
-        expenseByCategoryMap[cat] = { category: cat, amount: 0, count: 0 };
-      }
-      expenseByCategoryMap[cat].amount += Number(exp.amount || 0);
-      expenseByCategoryMap[cat].count += 1;
-    });
-    const expenseByCategory = Object.values(expenseByCategoryMap).sort((a, b) => b.amount - a.amount);
-
-    // 依員工統計區間已核准請款花費
-    const expenseByEmployeeMap = {};
-    approvedExpensesList.forEach(exp => {
-      const eId = exp.employeeId;
-      if (!expenseByEmployeeMap[eId]) {
-        const empObj = employees.find(em => em.id === eId);
-        expenseByEmployeeMap[eId] = {
-          employeeId: eId,
-          name: empObj?.name || '未知員工',
-          type: empObj?.type || '',
-          total: 0,
-          eduAmount: 0,
-          otherAmount: 0,
-          count: 0
-        };
-      }
-      const amt = Number(exp.amount || 0);
-      expenseByEmployeeMap[eId].total += amt;
-      expenseByEmployeeMap[eId].count += 1;
-      if (exp.category === '進修補助') expenseByEmployeeMap[eId].eduAmount += amt;
-      else expenseByEmployeeMap[eId].otherAmount += amt;
-    });
-    const expenseByEmployee = Object.values(expenseByEmployeeMap).sort((a, b) => b.total - a.total);
 
     const totalOpCosts = (Object.values(operatingCosts).reduce((sum, val) => sum + Number(val || 0), 0) * monthDiff) + approvedExpensesTotal;
     const companyOperatingProfit = companyGrossProfit - totalOpCosts;
@@ -1126,12 +1084,50 @@ const App = () => {
       totalPayrollCorpCost, companyGrossProfit, totalOpCosts, companyOperatingProfit,
       companyEstimatedIncomeTax, companyNetIncome, totalClassesGlobal, paymentMethodsCounts,
       paymentMethodsAmounts, athleteProjectClasses, athleteProjectRevenue, approvedExpensesTotal,
-      pendingExpensesTotal, pendingExpensesCount: pendingExpensesList.length, approvedEduExpensesTotal,
-      approvedExpensesList, expenseByCategory, expenseByEmployee,
       activeCoaches: payroll.filter(p => p.totalClasses > 0 || p.grossPay > 0).length,
       filteredRecordCount: validLogs.length
     };
-  }, [dailyLogs, employees, customers, customBaseSalaries, customIsCompany, operatingCosts, extraRevenue, filterStartDate, filterEndDate, referralData, expenses]);
+  }, [dailyLogs, employees, customers, customBaseSalaries, customIsCompany, operatingCosts, extraRevenue, filterStartDate, filterEndDate, referralData, expenses, monthlyAdjustments]);
+
+  const handleToggleTempQualityPass = async (empId, month, currentPass) => {
+    const docId = `${empId}_${month}`;
+    const existing = monthlyAdjustments.find(a => a.id === docId) || {};
+    triggerSync(async () => {
+      await setDoc(doc(db, 'artifacts', appId, 'public', 'data', 'salary_adjustments', docId), {
+        employeeId: empId,
+        month,
+        professionalAllowance: Number(existing.professionalAllowance) || 0,
+        projectBonus: Number(existing.projectBonus) || 0,
+        managerAllowance: Number(existing.managerAllowance) || 0,
+        otherAllowance: Number(existing.otherAllowance) || 0,
+        supplementaryHealthIns: Number(existing.supplementaryHealthIns) || 0,
+        otherDeduction: Number(existing.otherDeduction) || 0,
+        tempQualityPass: !currentPass,
+        updatedAt: new Date().toISOString()
+      });
+    });
+  };
+
+  // 計算正職員工指定年度的進修補助使用與剩餘金額
+  const getTrainingSubsidySummary = (empId, year) => {
+    const annualLimit = CONFIG.annualTrainingSubsidy;
+    const yearStr = String(year || getLocalDateString().slice(0, 4));
+    const yearExps = expenses.filter(e =>
+      e.employeeId === empId &&
+      e.category === 'training' &&
+      e.date?.startsWith(yearStr) &&
+      e.status !== 'rejected'
+    );
+    const approvedUsed = yearExps
+      .filter(e => e.status === 'approved')
+      .reduce((sum, e) => sum + (Number(e.amount) || 0), 0);
+    const pendingUsed = yearExps
+      .filter(e => e.status === 'pending')
+      .reduce((sum, e) => sum + (Number(e.amount) || 0), 0);
+    const totalUsed = approvedUsed + pendingUsed;
+    const remaining = Math.max(0, annualLimit - totalUsed);
+    return { annualLimit, approvedUsed, pendingUsed, totalUsed, remaining, records: yearExps };
+  };
 
   const addingClasses = (Number(logData.sales10) || 0) * 11 + (Number(logData.sales5) || 0) * 5 + (Number(logData.salesAthlete) || 0) * 24;
   const matchedStudentForm = customers.find(c => c.name?.trim().toLowerCase() === logData.customerName?.trim().toLowerCase());
@@ -1281,7 +1277,6 @@ const App = () => {
         customerName: finalCustomerName,
         classDuration: logData.classDuration || '90min',
         classFee: logData.classDuration?.startsWith('athlete_') ? 250 : (
-            logData.classDuration === '2p_120min' ? 4000 :
             logData.classDuration === '150min' ? 4300 :
             logData.classDuration === '120min' ? 3400 :
             logData.classDuration === '60min' || logData.classDuration === 'overtime60min' ? 1800 : 
@@ -1301,7 +1296,7 @@ const App = () => {
         createdAt: new Date().toISOString()
       });
       setLogData({ 
-        employeeId: '', customerName: '', deductFromCustomerId: '', referralSourceId: '', sessionTime: '', 
+        employeeId: userRole === 'coach' ? loggedInCoachId : '', customerName: '', deductFromCustomerId: '', referralSourceId: '', sessionTime: '', 
         classDuration: activeTab === 'athlete' ? (athleteMode === 'buy' ? 'athlete_buy' : 'athlete_90min') : '90min', 
         classes: activeTab === 'athlete' ? (athleteMode === 'buy' ? '0' : '3') : '1', 
         companyRevenue: '0', overtime: '0', sales10: '0', sales5: '0', 
@@ -1478,7 +1473,137 @@ const App = () => {
   const handleAddEmployee = async (e) => {
     e.preventDefault();
     if (!newEmp.name?.trim()) return;
-    triggerSync(async () => { await addDoc(collection(db, 'artifacts', appId, 'public', 'data', 'employees'), { ...newEmp, createdAt: new Date().toISOString() }); setNewEmp({ name: '', xValue: '', type: 'formalA', isBossNoPay: false, baseSalary: '', startDate: getLocalDateString(), projectTitle: '', promotionDate: '', prePromotionType: '' }); });
+    triggerSync(async () => {
+      await addDoc(collection(db, 'artifacts', appId, 'public', 'data', 'employees'), {
+        ...newEmp,
+        loginPassword: (newEmp.loginPassword || '').trim(),
+        isResigned: Boolean(newEmp.isResigned),
+        createdAt: new Date().toISOString()
+      });
+      setNewEmp({ name: '', xValue: '', type: 'formalA', isBossNoPay: false, baseSalary: '', startDate: getLocalDateString(), projectTitle: '', promotionDate: '', prePromotionType: '', loginPassword: '', isResigned: false });
+    });
+  };
+
+  const handleToggleResigned = (emp) => {
+    const nextResigned = !emp.isResigned;
+    setConfirmModal({
+      isOpen: true,
+      type: nextResigned ? 'warning' : 'info',
+      title: nextResigned ? '設為離職並隱藏' : '恢復在職狀態',
+      message: nextResigned
+        ? `確定將「${emp.name}」設為離職嗎？離職後將無法再登入系統並從日常選單隱藏，但所有過去的課務與薪資資料皆會完整保留。`
+        : `確定將「${emp.name}」恢復為在職狀態嗎？恢復後即可重新登入系統並顯示於選單中。`,
+      action: async () => triggerSync(async () => {
+        await updateDoc(doc(db, 'artifacts', appId, 'public', 'data', 'employees', emp.id), {
+          isResigned: nextResigned,
+          updatedAt: new Date().toISOString()
+        });
+      })
+    });
+  };
+
+  const handleBossLoginAsCoach = (emp) => {
+    setLoggedInCoachId(emp.id);
+    setLogData(prev => ({ ...prev, employeeId: emp.id }));
+    setIsBossImpersonating(true);
+    setUserRole('coach');
+    if (emp.type?.startsWith('temp')) {
+      setActiveTab('daily');
+    } else {
+      setActiveTab('attendance');
+    }
+  };
+
+  const handleReturnToBoss = () => {
+    setIsBossImpersonating(false);
+    setUserRole('boss');
+    setLoggedInCoachId(null);
+    setLogData(prev => ({ ...prev, employeeId: '' }));
+    setActiveTab('employees');
+  };
+
+  const handleCoachLogin = async () => {
+    setAuthError('');
+    if (!selectedCoachId) {
+      setAuthError('請先選擇教練身份');
+      return;
+    }
+    const selectedEmp = employees.find(e => e.id === selectedCoachId);
+    if (!selectedEmp) {
+      setAuthError('找不到該教練資料');
+      return;
+    }
+    if (selectedEmp.isResigned) {
+      setAuthError('此帳號已設為離職停用，無法登入系統');
+      return;
+    }
+
+    const savedPwd = (selectedEmp.loginPassword || '').trim();
+    if (!savedPwd) {
+      const trimmedNew = coachPassword.trim();
+      if (trimmedNew.length < 4) {
+        setAuthError('首次登入請設定至少 4 碼的個人登入密碼');
+        return;
+      }
+      if (trimmedNew !== coachConfirmPassword.trim()) {
+        setAuthError('兩次輸入的密碼不一致，請重新確認');
+        return;
+      }
+      try {
+        await updateDoc(doc(db, 'artifacts', appId, 'public', 'data', 'employees', selectedEmp.id), {
+          loginPassword: trimmedNew,
+          updatedAt: new Date().toISOString()
+        });
+      } catch (err) {
+        setAuthError('密碼設定失敗，請稍後再試');
+        return;
+      }
+    } else {
+      if (coachPassword.trim() !== savedPwd) {
+        setAuthError('登入密碼錯誤，請重新輸入');
+        return;
+      }
+    }
+
+    setLoggedInCoachId(selectedCoachId);
+    setLogData(prev => ({ ...prev, employeeId: selectedCoachId }));
+    setCoachPassword('');
+    setCoachConfirmPassword('');
+    setIsBossImpersonating(false);
+    if (selectedEmp.type?.startsWith('temp')) {
+      setActiveTab('daily');
+    } else {
+      setActiveTab('attendance');
+    }
+    handleMockLogin('coach');
+  };
+
+  const handleChangeCoachPassword = async (e) => {
+    e.preventDefault();
+    const currentEmp = employees.find(emp => emp.id === loggedInCoachId);
+    if (!currentEmp) return;
+    const savedPwd = (currentEmp.loginPassword || '').trim();
+    if (savedPwd && !isBossImpersonating && newPasswordForm.current.trim() !== savedPwd) {
+      setNewPasswordForm(prev => ({ ...prev, error: '目前密碼輸入錯誤' }));
+      return;
+    }
+    const nextPwd = newPasswordForm.next.trim();
+    if (nextPwd.length < 4) {
+      setNewPasswordForm(prev => ({ ...prev, error: '新密碼至少需要 4 碼' }));
+      return;
+    }
+    if (nextPwd !== newPasswordForm.confirm.trim()) {
+      setNewPasswordForm(prev => ({ ...prev, error: '兩次輸入的新密碼不一致' }));
+      return;
+    }
+    triggerSync(async () => {
+      await updateDoc(doc(db, 'artifacts', appId, 'public', 'data', 'employees', currentEmp.id), {
+        loginPassword: nextPwd,
+        updatedAt: new Date().toISOString()
+      });
+      setShowChangePasswordModal(false);
+      setNewPasswordForm({ current: '', next: '', confirm: '', error: '' });
+    });
   };
 
   const triggerDeleteLog = (log) => { setConfirmModal({ isOpen: true, type: 'danger', title: '刪除紀錄', message: '確定刪除這筆營運紀錄？', action: async () => triggerSync(async () => await deleteDoc(doc(db, 'artifacts', appId, 'public', 'data', 'logs', log.id))) }); };
@@ -1494,7 +1619,10 @@ const App = () => {
           setShowBossPassword(false); 
           setShowCoachSelect(false);
           setSelectedCoachId('');
+          setCoachPassword('');
+          setCoachConfirmPassword('');
           setLoggedInCoachId(null);
+          setIsBossImpersonating(false);
           setPassword(''); 
           setAuthError(''); 
       } 
@@ -1502,11 +1630,12 @@ const App = () => {
   };
 
   const handleExportSummary = () => {
-    const headers = ['教練姓名', '類型', '月總堂數', '銷售獎勵總額', '活動支援總額', '估計實領總額'];
+    const headers = ['教練姓名', '類型', '月總堂數', '銷售獎勵總額', '承攬階梯完課獎金', '活動支援總額', '估計實領總額'];
     const rows = employees.map(emp => {
       const p = calculateSettlement(emp.id, summaryMonth);
       if (!p) return null;
-      return [emp.name, p.typeLabel, p.totalClasses, p.totalBonus, p.totalEventSupport, p.grossSalary];
+      if (emp.isResigned && p.totalClasses === 0 && p.grossSalary === 0) return null;
+      return [emp.name, p.typeLabel, p.totalClasses, p.totalBonus, p.tempTierBonus || 0, p.totalEventSupport, p.grossSalary];
     }).filter(row => row !== null);
     const csvContent = "\uFEFF" + [headers, ...rows].map(e => e.join(",")).join("\n");
     const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
@@ -1517,9 +1646,9 @@ const App = () => {
   };
 
   const handleExportCoachPayslip = () => {
-    if (!selectedCoachForDetails || !detailSettlement) return;
+    if (!activeDetailCoach || !detailSettlement) return;
 
-    const coachName = selectedCoachForDetails.name;
+    const coachName = activeDetailCoach.name;
     let csvContent = "\uFEFF"; 
 
     csvContent += `【築動運動防護 - 員工薪資單(工資清冊)】\n\n`;
@@ -1527,23 +1656,29 @@ const App = () => {
     csvContent += `員工姓名,${coachName}\n`;
     csvContent += `職務類型,${detailSettlement.typeLabel}\n\n`;
 
-    const commission = detailSettlement.grossSalary - detailSettlement.baseSalary - detailSettlement.totalBonus - detailSettlement.totalEventSupport;
+    const tempTierBonus = detailSettlement.tempTierBonus || 0;
+    const commission = detailSettlement.grossSalary - detailSettlement.baseSalary - detailSettlement.totalBonus - detailSettlement.totalEventSupport - tempTierBonus;
 
     csvContent += `一、應發金額明細（工資各項目給付明細）\n`;
     csvContent += `1. 本薪/底薪 (勞雇議定固定薪資),$${detailSettlement.baseSalary || 0}\n`;
     csvContent += `2. 業績抽成 (本月累計 ${formatClasses(detailSettlement.totalClasses)} 堂),$${commission}\n`;
     csvContent += `3. 銷售推廣獎金,$${detailSettlement.totalBonus}\n`;
-    csvContent += `4. 其他不固定薪資/津貼 (活動出差等),$${detailSettlement.totalEventSupport}\n`;
+    if (isTempCoach(activeDetailCoach.type) || tempTierBonus > 0) {
+      csvContent += `4. 承攬階梯完課獎金,$${tempTierBonus}\n`;
+      csvContent += `5. 其他不固定薪資/津貼 (活動出差等),$${detailSettlement.totalEventSupport}\n`;
+    } else {
+      csvContent += `4. 其他不固定薪資/津貼 (活動出差等),$${detailSettlement.totalEventSupport}\n`;
+    }
     csvContent += `【應發工資總額】,$${detailSettlement.grossSalary}\n\n`;
 
-    if (selectedCoachForDetails.type?.startsWith('formal')) {
+    if (activeDetailCoach.type?.startsWith('formal')) {
       csvContent += `二、出勤與休假情形\n`;
       csvContent += `本月全天無課/未排班天數,${coachRestDaysInfo.count} 天\n`;
       if (coachRestDaysInfo.count > 0) {
         csvContent += `未排班日期明細,"${coachRestDaysInfo.dates.map(d => parseInt(d.slice(8), 10)).join('、')}"\n`;
       }
       
-      const empLeaves = leaveRecords.filter(l => l.employeeId === selectedCoachForDetails.id && l.date.startsWith(summaryMonth) && l.status === 'approved');
+      const empLeaves = leaveRecords.filter(l => l.employeeId === activeDetailCoach.id && l.date.startsWith(summaryMonth) && l.status === 'approved');
       if (empLeaves.length > 0) {
          csvContent += `本月請假扣薪紀錄 (已核准假單)\n`;
          empLeaves.forEach(leave => {
@@ -1557,8 +1692,7 @@ const App = () => {
       csvContent += `\n`;
     }
 
-    // Find the finance data for deductions
-    const financeData = analyzedData.payroll.find(p => p.id === selectedCoachForDetails.id);
+    const financeData = analyzedData.payroll.find(p => p.id === activeDetailCoach.id);
     const laborIns = financeData?.laborInsEmp || 0;
     const healthIns = financeData?.healthInsEmp || 0;
     const tax = financeData?.tax || 0;
@@ -1589,7 +1723,6 @@ const App = () => {
       let projectInfo = row.specialEventType ? row.specialEventType :
                         row.classDuration === 'athlete_buy' ? '儲值' :
                         row.classDuration?.startsWith('athlete_') ? `運動員專案` :
-                        row.classDuration === '2p_120min' ? '2人 120 min 課程' :
                         row.classDuration === '150min' ? '150 min 課程' :
                         row.classDuration === '120min' ? '120 min 課程' :
                         row.classDuration === 'overtime30min' ? '加時 30 min (歷史)' :
@@ -1655,9 +1788,11 @@ const App = () => {
         if (settings.customBaseSalaries) setCustomBaseSalaries(prev => ({...prev, ...settings.customBaseSalaries}));
         if (settings.customIsCompany) setCustomIsCompany(prev => ({...prev, ...settings.customIsCompany}));
         if (settings.extraRevenue !== undefined) setExtraRevenue(settings.extraRevenue);
-        alert("參數設定檔載入成功！");
+        setSyncStatus('success');
+        setTimeout(() => setSyncStatus('idle'), 2000);
       } catch(err) {
-        alert("設定檔解析失敗！");
+        setSyncStatus('error');
+        setTimeout(() => setSyncStatus('idle'), 3000);
       }
     };
     reader.readAsText(file);
@@ -1670,10 +1805,10 @@ const App = () => {
     let rows = [];
 
     if (activeFinanceTab === 'payroll') {
-      headers = ["員工姓名", "型態", "是否公司戶開發票", "自訂底薪", "課費抽成總計", "賣課獎金", "活動支援", "應發薪資(Gross)", "代扣稅或發票稅", "勞保(自付)", "健保(自付)", "實發薪資(Net)", "勞保(公司負擔)", "健保(公司負擔)", "勞退(公司負擔)", "公司總負擔"];
+      headers = ["員工姓名", "型態", "是否公司戶開發票", "自訂底薪", "課費抽成總計", "賣課獎金", "承攬階梯完課獎金", "活動支援", "應發薪資(Gross)", "代扣稅或發票稅", "勞保(自付)", "健保(自付)", "實發薪資(Net)", "勞保(公司負擔)", "健保(公司負擔)", "勞退(公司負擔)", "公司總負擔"];
       rows = analyzedData.payroll.map(c => [
         `"${c.name}"`, getCoachTypeLabel(c.type), c.isCompany ? '是' : '否',
-        c.baseSalary, c.classIncome, c.salesBonus, c.eventSupportPay, c.grossPay,
+        c.baseSalary, c.classIncome, c.salesBonus, c.tempTierBonus || 0, c.eventSupportPay, c.grossPay,
         c.isCompany ? c.invoiceVat : c.tax, c.laborInsEmp, c.healthInsEmp, c.netPay,
         c.laborInsCorp, c.healthInsCorp, c.pensionCorp, c.totalCorpCost
       ]);
@@ -1684,7 +1819,6 @@ const App = () => {
          c.daysSinceLastClass, `"${c.lastDate}"`, c.isSleeper ? '是' : '否'
        ]);
     } else {
-       alert("請切換至「薪資與稅務」或「客戶資產表」分頁來匯出 CSV。");
        return;
     }
 
@@ -1707,133 +1841,28 @@ const App = () => {
     link.click();
   };
 
-  // 解析預約系統備份檔中的 teacherProfiles 並寫入教練資料庫
-  const importTeacherProfiles = async (teacherProfiles) => {
-    let addedCount = 0;
-    let updatedCount = 0;
-    for (const [rawName, profile] of Object.entries(teacherProfiles)) {
-      const name = rawName.trim();
-      if (!name) continue;
-      const mappedType = profile?.type === 'fulltime' ? 'formalA' : 'tempA';
-      const mappedStartDate = profile?.hireDate || getLocalDateString();
-      const isBoss = name === '顏秀如';
-
-      const existing = employees.find(e => e.name?.trim() === name);
-      if (existing) {
-        await updateDoc(doc(db, 'artifacts', appId, 'public', 'data', 'employees', existing.id), {
-          startDate: existing.startDate || mappedStartDate,
-          updatedAt: new Date().toISOString()
-        });
-        updatedCount++;
-      } else {
-        await addDoc(collection(db, 'artifacts', appId, 'public', 'data', 'employees'), {
-          name,
-          xValue: '',
-          type: mappedType,
-          isBossNoPay: isBoss,
-          baseSalary: '',
-          startDate: mappedStartDate,
-          projectTitle: '',
-          promotionDate: '',
-          prePromotionType: '',
-          createdAt: new Date().toISOString()
-        });
-        addedCount++;
-      }
-    }
-    return { addedCount, updatedCount };
-  };
-
-  // 從 JSON 備份檔匯入教練資料（支援 teacherProfiles 與 employees 格式）
-  const handleImportCoachesFile = (e) => {
-    const file = e.target.files[0];
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = (event) => {
-      try {
-        const data = JSON.parse(event.target.result);
-        const hasTeacherProfiles = data.teacherProfiles && typeof data.teacherProfiles === 'object';
-        const hasEmployeesArray = Array.isArray(data.employees);
-        if (!hasTeacherProfiles && !hasEmployeesArray) {
-          setImportFeedback({ type: 'error', text: '檔案中找不到教練資料（teacherProfiles 或 employees）。' });
-          setTimeout(() => setImportFeedback(null), 5000);
-          return;
-        }
-        const coachCount = hasTeacherProfiles ? Object.keys(data.teacherProfiles).length : data.employees.length;
-        setConfirmModal({
-          isOpen: true,
-          type: 'warning',
-          title: '匯入教練資料確認',
-          message: `偵測到 ${coachCount} 位教練資料（fulltime 將自動對應為「正式 A」、contractor 對應為「承攬 A」，同名教練將保留原設定並補齊入職日）。確定要匯入嗎？`,
-          action: async () => {
-            setSyncStatus('syncing');
-            try {
-              let msg = '';
-              if (hasTeacherProfiles) {
-                const { addedCount, updatedCount } = await importTeacherProfiles(data.teacherProfiles);
-                msg = `教練匯入完成！新增 ${addedCount} 位、更新/保留已存在 ${updatedCount} 位。`;
-              } else if (hasEmployeesArray) {
-                for (const item of data.employees) {
-                  await setDoc(doc(db, 'artifacts', appId, 'public', 'data', 'employees', item.id), item);
-                }
-                msg = `已成功匯入 ${data.employees.length} 位教練資料！`;
-              }
-              setSyncStatus('success');
-              setImportFeedback({ type: 'success', text: msg });
-              setTimeout(() => setSyncStatus('idle'), 2000);
-              setTimeout(() => setImportFeedback(null), 6000);
-            } catch (err) {
-              setSyncStatus('error');
-              setImportFeedback({ type: 'error', text: `匯入失敗：${err.message}` });
-              setTimeout(() => setSyncStatus('idle'), 3000);
-            }
-          }
-        });
-      } catch (err) {
-        setImportFeedback({ type: 'error', text: 'JSON 檔案解析失敗，請確認檔案格式是否正確。' });
-        setTimeout(() => setImportFeedback(null), 5000);
-      }
-      e.target.value = '';
-    };
-    reader.readAsText(file);
-  };
-
   const handleImportDatabase = (e) => {
     const file = e.target.files[0];
     if (!file) return;
     setConfirmModal({
       isOpen: true, type: 'warning', title: '資料庫覆蓋警告',
-      message: '匯入將會把備份檔的資料完整寫入當前版本（亦支援匯入預約系統備份檔中的教練清單）。確定要執行嗎？',
+      message: '匯入將會把備份檔的資料完整寫入當前版本。確定要執行嗎？',
       action: async () => {
         setSyncStatus('syncing');
         try {
           const reader = new FileReader();
           reader.onload = async (event) => {
-            try {
-              const data = JSON.parse(event.target.result);
-              let resultMsg = '資料庫遷移成功！';
-              if (data.teacherProfiles && typeof data.teacherProfiles === 'object') {
-                const { addedCount, updatedCount } = await importTeacherProfiles(data.teacherProfiles);
-                resultMsg = `已從備份檔匯入教練：新增 ${addedCount} 位、更新/保留 ${updatedCount} 位。`;
-              }
-              if (data.employees) for (const item of data.employees) await setDoc(doc(db, 'artifacts', appId, 'public', 'data', 'employees', item.id), item);
-              if (data.customers) for (const item of data.customers) await setDoc(doc(db, 'artifacts', appId, 'public', 'data', 'customers', item.id), item);
-              if (data.logs) for (const item of data.logs) await setDoc(doc(db, 'artifacts', appId, 'public', 'data', 'logs', item.id), item);
-              setSyncStatus('success');
-              setImportFeedback({ type: 'success', text: resultMsg });
-              setTimeout(() => setSyncStatus('idle'), 2000);
-              setTimeout(() => setImportFeedback(null), 6000);
-            } catch (parseErr) {
-              setSyncStatus('error');
-              setImportFeedback({ type: 'error', text: '匯入失敗，請確認 JSON 檔案格式。' });
-              setTimeout(() => setSyncStatus('idle'), 3000);
-            }
+            const data = JSON.parse(event.target.result);
+            if (data.employees) for (const item of data.employees) await setDoc(doc(db, 'artifacts', appId, 'public', 'data', 'employees', item.id), item);
+            if (data.customers) for (const item of data.customers) await setDoc(doc(db, 'artifacts', appId, 'public', 'data', 'customers', item.id), item);
+            if (data.logs) for (const item of data.logs) await setDoc(doc(db, 'artifacts', appId, 'public', 'data', 'logs', item.id), item);
+            setSyncStatus('success');
+            setTimeout(() => setSyncStatus('idle'), 2000);
           };
           reader.readAsText(file);
         } catch (error) {
           setSyncStatus('error');
           setTimeout(() => setSyncStatus('idle'), 3000);
-          setImportFeedback({ type: 'error', text: '匯入失敗，請確認檔案格式。' });
         }
         e.target.value = '';
       }
@@ -2100,105 +2129,37 @@ const App = () => {
     });
   };
 
-  // 管理端修改已送出或已核准假單（轉換假別、調整時數或變更簽核狀態，並自動重算薪資與假勤額度）
-  const handleUpdateLeave = async (e) => {
-    e.preventDefault();
-    if (!editingLeave) return;
-    triggerSync(async () => {
-      await updateDoc(doc(db, 'artifacts', appId, 'public', 'data', 'leaves', editingLeave.id), {
-        date: editingLeave.date,
-        type: editingLeave.type,
-        hours: Number(editingLeave.hours) || 0,
-        reason: editingLeave.reason || '',
-        status: editingLeave.status || 'approved',
-        updatedAt: new Date().toISOString()
-      });
-      setEditingLeave(null);
-    });
-  };
-
-  const handleDeleteLeave = (leave) => {
-    setConfirmModal({
-      isOpen: true,
-      type: 'danger',
-      title: '刪除假單紀錄',
-      message: '確定要永久刪除此筆假單嗎？刪除後系統將自動重新計算當月薪資扣款與特休／補休餘額。',
-      action: async () => {
-        triggerSync(async () => {
-          await deleteDoc(doc(db, 'artifacts', appId, 'public', 'data', 'leaves', leave.id));
-          setEditingLeave(null);
-        });
-      }
-    });
-  };
-
-  // 計算特定員工於指定年度的進修補助額度與剩餘額度（含已核准與審核中申請）
-  const getEmployeeEduSubsidyStatus = (empId, yearStr) => {
-    const emp = employees.find(e => e.id === empId);
-    if (!emp || !isFormalEmployeeType(emp.type)) {
-      return { eligible: false, annualLimit: 0, approvedAmount: 0, pendingAmount: 0, usedAmount: 0, remainingAmount: 0, typeLabel: emp ? getCoachTypeLabel(emp.type) : '' };
-    }
-    const targetYear = (yearStr || getLocalDateString()).slice(0, 4);
-    const annualLimit = emp.type === 'formalB' ? (Number(eduSubsidyConfig.formalB) || 0) : (Number(eduSubsidyConfig.formalA) || 0);
-    const yearEduExpenses = expenses.filter(
-      e => e.employeeId === empId && e.category === '進修補助' && e.date?.startsWith(targetYear) && e.status !== 'rejected'
-    );
-    const approvedAmount = yearEduExpenses.filter(e => e.status === 'approved').reduce((sum, e) => sum + Number(e.amount || 0), 0);
-    const pendingAmount = yearEduExpenses.filter(e => e.status === 'pending').reduce((sum, e) => sum + Number(e.amount || 0), 0);
-    const usedAmount = approvedAmount + pendingAmount;
-    const remainingAmount = Math.max(0, annualLimit - usedAmount);
-    return {
-      eligible: true,
-      year: targetYear,
-      typeLabel: getCoachTypeLabel(emp.type),
-      annualLimit,
-      approvedAmount,
-      pendingAmount,
-      usedAmount,
-      remainingAmount
-    };
-  };
-
-  // 管理端儲存正式 A / 正式 B 年度進修補助額度
-  const handleSaveEduSubsidyConfig = async (e) => {
-    e.preventDefault();
-    const fA = Math.max(0, Number(eduSubsidyForm.formalA) || 0);
-    const fB = Math.max(0, Number(eduSubsidyForm.formalB) || 0);
-    triggerSync(async () => {
-      await setDoc(doc(db, 'artifacts', appId, 'public', 'data', 'system_settings', 'education_subsidy'), {
-        formalA: fA,
-        formalB: fB,
-        updatedAt: new Date().toISOString()
-      });
-      setEduSaveFeedback({ type: 'success', text: `已儲存年度進修補助額度：正式 A $${fA.toLocaleString()} / 正式 B $${fB.toLocaleString()}` });
-      setTimeout(() => setEduSaveFeedback(null), 4000);
-    });
-  };
-
   const handleApplyExpense = async (e) => {
     e.preventDefault();
+    setExpenseError('');
     const submitterId = userRole === 'boss' ? expenseData.employeeId : loggedInCoachId;
-    if (!submitterId || !expenseData.item?.trim() || !expenseData.amount) return;
+    if (!submitterId || !expenseData.item) return;
 
-    const reqAmount = Number(expenseData.amount) || 0;
-    if (reqAmount <= 0) {
-      setExpenseFeedback({ type: 'error', text: '請輸入大於 0 的請款金額。' });
-      return;
-    }
+    let finalAmount = Number(expenseData.amount) || 0;
+    let courseTotalFeeVal = 0;
 
-    const selectedCategory = expenseData.category || '其他雜支';
-    if (selectedCategory === '進修補助') {
-      const eduStatus = getEmployeeEduSubsidyStatus(submitterId, expenseData.date);
-      if (!eduStatus.eligible) {
-        setExpenseFeedback({ type: 'error', text: '「進修補助」僅限正職員工（正式 A / 正式 B）申請。' });
+    if (expenseData.category === 'training') {
+      const targetEmp = employees.find(emp => emp.id === submitterId);
+      if (!targetEmp || !isFormalCoach(targetEmp.type)) {
+        setExpenseError('僅「正職員工」可申請年度進修補助！');
         return;
       }
-      if (eduStatus.annualLimit <= 0) {
-        setExpenseFeedback({ type: 'error', text: `管理端尚未設定「${eduStatus.typeLabel}」的年度進修補助額度，請先聯繫主管設定。` });
+      courseTotalFeeVal = Number(expenseData.courseTotalFee) || 0;
+      if (courseTotalFeeVal <= 0) {
+        setExpenseError('請輸入正確的進修課程總費用。');
         return;
       }
-      if (reqAmount > eduStatus.remainingAmount) {
-        setExpenseFeedback({ type: 'error', text: `申請金額 $${reqAmount.toLocaleString()} 超過 ${eduStatus.year} 年度剩餘進修補助額度（剩餘 $${eduStatus.remainingAmount.toLocaleString()}）。` });
+      const expYear = (expenseData.date || getLocalDateString()).slice(0, 4);
+      const summary = getTrainingSubsidySummary(submitterId, expYear);
+      if (summary.remaining <= 0) {
+        setExpenseError(`${targetEmp.name} ${expYear} 年度進修補助 $8,000 額度已全數用罄。`);
+        return;
+      }
+      const halfCost = Math.round(courseTotalFeeVal * CONFIG.trainingSubsidyRate);
+      finalAmount = Math.min(halfCost, summary.remaining);
+    } else {
+      if (finalAmount <= 0) {
+        setExpenseError('請輸入正確的請款金額。');
         return;
       }
     }
@@ -2209,21 +2170,16 @@ const App = () => {
       await addDoc(collection(db, 'artifacts', appId, 'public', 'data', 'expenses'), {
         employeeId: submitterId,
         date: expenseData.date,
-        category: selectedCategory,
-        item: expenseData.item.trim(),
-        amount: reqAmount,
+        item: expenseData.item,
+        amount: finalAmount,
+        category: expenseData.category || 'general',
+        courseTotalFee: courseTotalFeeVal,
         invoiceType: finalInvoiceType,
         status: 'pending',
         createdAt: new Date().toISOString()
       });
-      setExpenseData(prev => ({ ...prev, date: getLocalDateString(), category: selectedCategory === '進修補助' ? '進修補助' : '器材耗材', item: '', amount: '', invoiceType: '電子發票', invoiceTypeOther: '' }));
-      setExpenseFeedback({
-        type: 'success',
-        text: selectedCategory === '進修補助'
-          ? `進修補助請款單（$${reqAmount.toLocaleString()}）已送出！上方已即時更新您的年度剩餘額度。`
-          : '請款單已送出！等待主管簽核中。'
-      });
-      setTimeout(() => setExpenseFeedback(null), 5000);
+      setExpenseData({ employeeId: '', date: getLocalDateString(), item: '', amount: '', invoiceType: '電子發票', invoiceTypeOther: '', category: 'general', courseTotalFee: '' });
+      setExpenseError('');
     });
   };
 
@@ -2352,29 +2308,56 @@ const App = () => {
                 value={selectedCoachId}
                 onChange={(e) => {
                     setSelectedCoachId(e.target.value);
+                    setCoachPassword('');
+                    setCoachConfirmPassword('');
                     setAuthError('');
                 }}
               >
                 <option value="">-- 請選擇您的教練身份 --</option>
-                {employees.map(e => <option key={e.id} value={e.id}>{e.name}</option>)}
+                {employees.filter(e => !e.isResigned).map(e => <option key={e.id} value={e.id}>{e.name}</option>)}
               </select>
+
+              {selectedCoachId && (() => {
+                const chosenEmp = employees.find(e => e.id === selectedCoachId);
+                const hasPassword = Boolean(chosenEmp?.loginPassword?.trim());
+                return (
+                  <div className="flex flex-col gap-2.5">
+                    {!hasPassword && (
+                      <div className="text-[11px] text-sky-700 bg-sky-50 border border-sky-200 rounded-2xl px-4 py-2.5 text-center font-sans">
+                        🔐 首次登入尚未設定密碼，請直接設定您的專屬登入密碼（至少 4 碼）
+                      </div>
+                    )}
+                    <input
+                      type="password"
+                      placeholder={hasPassword ? '請輸入個人登入密碼' : '設定個人登入密碼 (至少4碼)'}
+                      className="w-full bg-slate-50 border border-slate-300 rounded-[2rem] px-6 py-4 text-center text-lg font-black outline-none focus:border-sky-500 tracking-widest font-mono"
+                      value={coachPassword}
+                      onChange={(e) => { setCoachPassword(e.target.value); setAuthError(''); }}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' && hasPassword) handleCoachLogin();
+                      }}
+                    />
+                    {!hasPassword && (
+                      <input
+                        type="password"
+                        placeholder="再次確認新密碼"
+                        className="w-full bg-slate-50 border border-slate-300 rounded-[2rem] px-6 py-4 text-center text-lg font-black outline-none focus:border-sky-500 tracking-widest font-mono"
+                        value={coachConfirmPassword}
+                        onChange={(e) => { setCoachConfirmPassword(e.target.value); setAuthError(''); }}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') handleCoachLogin();
+                        }}
+                      />
+                    )}
+                  </div>
+                );
+              })()}
+
               <div className="flex gap-2">
-                  <button onClick={() => { setShowCoachSelect(false); setAuthError(''); setSelectedCoachId(''); }} className="w-1/3 bg-slate-100 text-slate-500 py-4 rounded-[2rem] font-black shadow-sm hover:bg-slate-200 transition active:scale-95">取消</button>
-                  <button onClick={() => {
-                      if (selectedCoachId) {
-                          setLoggedInCoachId(selectedCoachId);
-                          setLogData(prev => ({ ...prev, employeeId: selectedCoachId }));
-                          const selectedEmp = employees.find(e => e.id === selectedCoachId);
-                          if (selectedEmp?.type?.startsWith('temp')) {
-                              setActiveTab('daily');
-                          } else {
-                              setActiveTab('attendance');
-                          }
-                          handleMockLogin('coach');
-                      } else {
-                          setAuthError('請先選擇教練身份');
-                      }
-                  }} className="w-2/3 bg-slate-800 text-white py-4 rounded-[2rem] font-black shadow-xl hover:bg-slate-700 transition flex items-center justify-center gap-2 active:scale-95">確認登入</button>
+                  <button onClick={() => { setShowCoachSelect(false); setAuthError(''); setSelectedCoachId(''); setCoachPassword(''); setCoachConfirmPassword(''); }} className="w-1/3 bg-slate-100 text-slate-500 py-4 rounded-[2rem] font-black shadow-sm hover:bg-slate-200 transition active:scale-95">取消</button>
+                  <button onClick={handleCoachLogin} className="w-2/3 bg-slate-800 text-white py-4 rounded-[2rem] font-black shadow-xl hover:bg-slate-700 transition flex items-center justify-center gap-2 active:scale-95">
+                    {selectedCoachId && !employees.find(e => e.id === selectedCoachId)?.loginPassword?.trim() ? '設定密碼並登入' : '確認登入'}
+                  </button>
               </div>
             </div>
           )}
@@ -2403,6 +2386,18 @@ const App = () => {
                    {syncStatus === 'error' && <><AlertCircle size={10}/> 同步失敗</>}
                    {syncStatus === 'idle' && <><Cloud size={10}/> 雲端已同步</>}
                  </div>
+
+                 {userRole === 'coach' && (
+                   <button onClick={() => { setNewPasswordForm({ current: '', next: '', confirm: '', error: '' }); setShowChangePasswordModal(true); }} className="px-2.5 py-0.5 bg-sky-50 text-sky-600 rounded text-[9px] font-black hover:bg-sky-100 transition border border-sky-200 flex items-center gap-1">
+                     <KeyRound size={10} /> 修改密碼
+                   </button>
+                 )}
+
+                 {isBossImpersonating && (
+                   <button onClick={handleReturnToBoss} className="px-2.5 py-0.5 bg-amber-600 text-white rounded text-[9px] font-black hover:bg-amber-700 transition shadow-sm flex items-center gap-1">
+                     <ShieldCheck size={10} /> 返回 Owner
+                   </button>
+                 )}
 
                  <button onClick={handleLogout} className="px-2 py-0.5 bg-rose-50 text-rose-500 rounded text-[9px] font-black hover:bg-rose-100 transition border border-rose-100">Logout</button>
               </div>
@@ -2920,7 +2915,7 @@ const App = () => {
                        <h2 className="text-3xl text-slate-800 flex items-center gap-4 tracking-tighter"><CalendarOff className="text-amber-500" size={32} /> 假單簽核管理</h2>
                     </div>
                     <div className="space-y-4">
-                       {[...leaveRecords].sort((a,b) => (b.createdAt || '').localeCompare(a.createdAt || '')).map(leave => {
+                       {leaveRecords.sort((a,b) => b.createdAt.localeCompare(a.createdAt)).map(leave => {
                          const emp = employees.find(e => e.id === leave.employeeId);
                          if (!emp) return null;
                          const lType = LEAVE_TYPES[leave.type] || LEAVE_TYPES.personal;
@@ -2941,7 +2936,7 @@ const App = () => {
                                </div>
                              </div>
                              
-                             <div className="flex flex-wrap gap-2 justify-end items-center shrink-0">
+                             <div className="flex gap-2 justify-end shrink-0">
                                {leave.status === 'pending' ? (
                                   <>
                                     <button onClick={() => handleLeaveApproval(leave.id, 'rejected')} className="px-4 py-2 bg-rose-50 text-rose-600 rounded-xl font-black text-xs hover:bg-rose-100 flex items-center gap-1 border border-rose-200"><XSquare size={14}/> 退回</button>
@@ -2952,13 +2947,6 @@ const App = () => {
                                      {leave.status === 'approved' ? '已核准 (連動薪資)' : '已退回'}
                                   </span>
                                )}
-                               <button
-                                 onClick={() => setEditingLeave({ ...leave, employeeName: emp.name })}
-                                 className="px-3 py-2 bg-white text-slate-500 hover:text-amber-600 hover:border-amber-300 rounded-xl font-black text-xs border border-slate-200 flex items-center gap-1 transition shadow-sm"
-                                 title="轉換假別或修改假單"
-                               >
-                                 <Edit2 size={14} /> 轉假別/修改
-                               </button>
                              </div>
                            </div>
                          )
@@ -2990,7 +2978,7 @@ const App = () => {
                      <select required className="w-full bg-slate-50 border border-slate-200 rounded-2xl p-3 text-sm font-black outline-none focus:border-indigo-400" value={taskFormData.assigneeId} onChange={e => setTaskFormData({...taskFormData, assigneeId: e.target.value})}>
                        <option value="">-- 請選擇人員 --</option>
                        {userRole !== 'boss' && <option value="boss">👑 老闆 / 營運主管</option>}
-                       {employees.filter(e => e.id !== (userRole === 'coach' ? loggedInCoachId : '')).map(e => <option key={e.id} value={e.id}>👤 {e.name}</option>)}
+                       {employees.filter(e => !e.isResigned && e.id !== (userRole === 'coach' ? loggedInCoachId : '')).map(e => <option key={e.id} value={e.id}>👤 {e.name}</option>)}
                      </select>
                    </div>
                    <div className="space-y-1">
@@ -3126,64 +3114,146 @@ const App = () => {
         )}
 
         {activeTab === 'expenses' && (
-          <div className="animate-in fade-in duration-300 font-black">
+          <div className="animate-in fade-in duration-300 font-black space-y-8">
+            {/* 正職員工年度進修補助額度總覽 */}
             {(() => {
-              const targetEmpId = userRole === 'boss' ? expenseData.employeeId : loggedInCoachId;
-              const targetEmp = employees.find(e => e.id === targetEmpId);
-              const targetIsFormal = targetEmp && isFormalEmployeeType(targetEmp.type);
-              const eduStatus = targetEmpId ? getEmployeeEduSubsidyStatus(targetEmpId, expenseData.date) : null;
-              const reqAmt = Number(expenseData.amount) || 0;
-              const previewRemaining = eduStatus ? Math.max(0, eduStatus.remainingAmount - reqAmt) : 0;
-              const isExceedingEdu = expenseData.category === '進修補助' && eduStatus?.eligible && reqAmt > eduStatus.remainingAmount;
+              const formalEmployees = employees.filter(e => isFormalCoach(e.type) && (!e.isResigned || getTrainingSubsidySummary(e.id, trainingSubsidyYear).totalUsed > 0));
+              const currentCoachEmp = userRole === 'coach' ? employees.find(e => e.id === loggedInCoachId) : null;
+              const showTrainingBoard = userRole === 'boss' || (currentCoachEmp && isFormalCoach(currentCoachEmp.type));
+              if (!showTrainingBoard) return null;
+
+              const currentYearInt = Number(getLocalDateString().slice(0, 4));
+              const yearOptions = [currentYearInt - 1, currentYearInt, currentYearInt + 1].map(String);
 
               return (
+                <div className="bg-white p-8 md:p-10 rounded-[3rem] shadow-xl border border-emerald-200/80">
+                  <div className="flex flex-col md:flex-row justify-between items-start md:items-center mb-6 gap-4 border-b border-slate-100 pb-5">
+                    <div className="flex items-center gap-4">
+                      <div className="p-4 bg-emerald-50 text-emerald-600 rounded-2xl"><GraduationCap size={28} /></div>
+                      <div>
+                        <h2 className="text-2xl text-slate-800 tracking-tighter">正職員工年度進修補助額度</h2>
+                        <p className="text-[11px] text-slate-400 mt-1 font-sans">每年上限 $8,000（上課費用由公司負擔 50%），依申請日期年度自動扣除</p>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2 bg-emerald-50 px-4 py-2 rounded-2xl border border-emerald-200">
+                      <Calendar size={16} className="text-emerald-600" />
+                      <select
+                        className="bg-transparent outline-none text-emerald-800 font-mono text-sm font-black"
+                        value={trainingSubsidyYear}
+                        onChange={e => setTrainingSubsidyYear(e.target.value)}
+                      >
+                        {yearOptions.map(y => <option key={y} value={y}>{y} 年度</option>)}
+                      </select>
+                    </div>
+                  </div>
+
+                  {userRole === 'coach' && currentCoachEmp ? (() => {
+                    const stat = getTrainingSubsidySummary(currentCoachEmp.id, trainingSubsidyYear);
+                    const usedPct = Math.min(100, Math.round((stat.totalUsed / stat.annualLimit) * 100));
+                    return (
+                      <div className="bg-gradient-to-r from-emerald-50 to-teal-50 p-6 rounded-[2rem] border border-emerald-100">
+                        <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-4">
+                          <div className="bg-white p-4 rounded-2xl border border-emerald-100 text-center">
+                            <div className="text-[10px] text-slate-400 uppercase mb-1">{trainingSubsidyYear} 年度總額度</div>
+                            <div className="text-2xl font-mono text-slate-700">${stat.annualLimit.toLocaleString()}</div>
+                          </div>
+                          <div className="bg-white p-4 rounded-2xl border border-emerald-100 text-center">
+                            <div className="text-[10px] text-slate-400 uppercase mb-1">已核准補助</div>
+                            <div className="text-2xl font-mono text-indigo-600">${stat.approvedUsed.toLocaleString()}</div>
+                          </div>
+                          <div className="bg-white p-4 rounded-2xl border border-amber-100 text-center">
+                            <div className="text-[10px] text-amber-500 uppercase mb-1">審核中預扣</div>
+                            <div className="text-2xl font-mono text-amber-600">${stat.pendingUsed.toLocaleString()}</div>
+                          </div>
+                          <div className="bg-emerald-600 p-4 rounded-2xl text-center text-white shadow-md">
+                            <div className="text-[10px] text-emerald-100 uppercase mb-1">年度剩餘可用</div>
+                            <div className="text-3xl font-mono">${stat.remaining.toLocaleString()}</div>
+                          </div>
+                        </div>
+                        <div className="w-full h-3 bg-white rounded-full overflow-hidden border border-emerald-200">
+                          <div className="h-full bg-emerald-500 transition-all" style={{ width: `${usedPct}%` }}></div>
+                        </div>
+                        <div className="flex justify-between text-[11px] text-emerald-700 mt-2 font-sans">
+                          <span>已使用進度：{usedPct}%</span>
+                          <span>剩餘可申請額度：${stat.remaining.toLocaleString()}</span>
+                        </div>
+                      </div>
+                    );
+                  })() : (
+                    <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+                      {formalEmployees.map(emp => {
+                        const stat = getTrainingSubsidySummary(emp.id, trainingSubsidyYear);
+                        const usedPct = Math.min(100, Math.round((stat.totalUsed / stat.annualLimit) * 100));
+                        return (
+                          <div key={emp.id} className="bg-slate-50 p-5 rounded-3xl border border-slate-200 flex flex-col gap-3">
+                            <div className="flex justify-between items-center">
+                              <div className="flex items-center gap-3">
+                                <div className="w-10 h-10 rounded-xl bg-emerald-600 text-white flex items-center justify-center text-base font-black">{emp.name[0]}</div>
+                                <div>
+                                  <div className="text-base text-slate-800 font-black flex items-center gap-1.5">
+                                    {emp.name}
+                                    {emp.isResigned && <span className="text-[9px] bg-slate-200 text-slate-500 px-1.5 py-0.5 rounded">已離職</span>}
+                                  </div>
+                                  <div className="text-[10px] text-slate-400">{getCoachTypeLabel(emp.type)}</div>
+                                </div>
+                              </div>
+                              <div className="text-right">
+                                <div className="text-[10px] text-emerald-600 uppercase">剩餘額度</div>
+                                <div className={`text-2xl font-mono font-black ${stat.remaining === 0 ? 'text-rose-500' : 'text-emerald-600'}`}>${stat.remaining.toLocaleString()}</div>
+                              </div>
+                            </div>
+                            <div className="w-full h-2 bg-slate-200 rounded-full overflow-hidden">
+                              <div className={`h-full transition-all ${stat.remaining === 0 ? 'bg-rose-500' : 'bg-emerald-500'}`} style={{ width: `${usedPct}%` }}></div>
+                            </div>
+                            <div className="flex justify-between text-[11px] text-slate-500 font-mono">
+                              <span>已核: ${stat.approvedUsed.toLocaleString()}</span>
+                              {stat.pendingUsed > 0 && <span className="text-amber-600">審中: ${stat.pendingUsed.toLocaleString()}</span>}
+                              <span>上限: ${stat.annualLimit.toLocaleString()}</span>
+                            </div>
+                          </div>
+                        );
+                      })}
+                      {formalEmployees.length === 0 && (
+                        <div className="col-span-full text-center py-6 text-slate-400 text-sm">目前尚無正職員工資料。</div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
+
             <div className="grid grid-cols-1 xl:grid-cols-2 gap-8">
                <div className="bg-white p-10 rounded-[3rem] shadow-xl border border-slate-200">
                  <div className="flex items-center gap-4 mb-6">
                    <div className="p-4 bg-indigo-50 text-indigo-600 rounded-2xl"><Receipt size={28} /></div>
                    <div>
                      <h2 className="text-2xl text-slate-800 tracking-tighter">新增請款單</h2>
-                     <p className="text-[10px] text-slate-400 uppercase tracking-widest mt-1">分類請款、正職進修補助與代墊報帳申請</p>
+                     <p className="text-[10px] text-slate-400 uppercase tracking-widest mt-1">代墊費用、活動開銷、正職進修補助申請</p>
                    </div>
                  </div>
 
-                 {/* 正職員工年度進修補助額度即時看板 */}
-                 {eduStatus?.eligible && (
-                   <div className="mb-6 p-6 rounded-[2rem] bg-gradient-to-br from-indigo-600 to-violet-600 text-white shadow-lg relative overflow-hidden">
-                     <div className="flex justify-between items-start mb-4">
-                       <div>
-                         <span className="text-[10px] bg-white/20 px-2.5 py-1 rounded-full tracking-widest uppercase">
-                           {eduStatus.year} 年度進修補助額度 • {targetEmp?.name} ({eduStatus.typeLabel})
-                         </span>
-                         <div className="mt-3 flex items-baseline gap-2">
-                           <span className="text-xs text-indigo-100">剩餘可用</span>
-                           <span className="text-4xl font-mono font-black tracking-tighter">${eduStatus.remainingAmount.toLocaleString()}</span>
-                         </div>
-                       </div>
-                       <div className="text-right text-xs font-mono text-indigo-100 space-y-1">
-                         <div>年度額度：${eduStatus.annualLimit.toLocaleString()}</div>
-                         <div>已申請：${eduStatus.usedAmount.toLocaleString()}</div>
-                         {eduStatus.pendingAmount > 0 && <div className="text-amber-300">(含審核中 ${eduStatus.pendingAmount.toLocaleString()})</div>}
-                       </div>
-                     </div>
-                     <div className="w-full h-2.5 bg-white/20 rounded-full overflow-hidden">
-                       <div
-                         className="h-full bg-amber-300 transition-all duration-300 rounded-full"
-                         style={{ width: `${eduStatus.annualLimit > 0 ? Math.min(100, Math.round((eduStatus.usedAmount / eduStatus.annualLimit) * 100)) : 0}%` }}
-                       ></div>
-                     </div>
-                     {eduStatus.annualLimit === 0 && (
-                       <p className="text-[11px] text-amber-200 mt-3 flex items-center gap-1">
-                         <Info size={13} /> 管理端尚未設定 {eduStatus.typeLabel} 年度額度，請由老闆至「教練管理」設定。
-                       </p>
-                     )}
-                   </div>
-                 )}
+                 {/* 請款類型切換 */}
+                 <div className="flex gap-2 mb-6 bg-slate-100 p-1.5 rounded-2xl">
+                   <button
+                     type="button"
+                     onClick={() => { setExpenseData({ ...expenseData, category: 'general', courseTotalFee: '', amount: '' }); setExpenseError(''); }}
+                     className={`flex-1 py-3 rounded-xl text-xs font-black transition-all ${expenseData.category !== 'training' ? 'bg-indigo-600 text-white shadow-md' : 'text-slate-500 hover:text-slate-700'}`}
+                   >
+                     🧾 一般營運請款
+                   </button>
+                   <button
+                     type="button"
+                     onClick={() => { setExpenseData({ ...expenseData, category: 'training', amount: '', courseTotalFee: '' }); setExpenseError(''); }}
+                     className={`flex-1 py-3 rounded-xl text-xs font-black transition-all flex items-center justify-center gap-1 ${expenseData.category === 'training' ? 'bg-emerald-600 text-white shadow-md' : 'text-slate-500 hover:text-slate-700'}`}
+                   >
+                     <GraduationCap size={15} /> 正職進修補助 (50%)
+                   </button>
+                 </div>
 
-                 {expenseFeedback && (
-                   <div className={`mb-5 p-4 rounded-2xl border text-xs font-black flex items-center justify-between ${expenseFeedback.type === 'success' ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-rose-50 text-rose-700 border-rose-200'}`}>
-                     <span>{expenseFeedback.text}</span>
-                     <button type="button" onClick={() => setExpenseFeedback(null)} className="opacity-60 hover:opacity-100"><X size={15}/></button>
+                 {expenseError && (
+                   <div className="mb-4 p-4 rounded-2xl bg-rose-50 border border-rose-200 text-rose-600 text-xs flex items-center gap-2">
+                     <AlertTriangle size={16} className="shrink-0" />
+                     <span>{expenseError}</span>
                    </div>
                  )}
 
@@ -3191,44 +3261,22 @@ const App = () => {
                    {userRole === 'boss' ? (
                      <div className="space-y-1">
                        <label className="text-[10px] text-slate-400 uppercase">申請人 (代為輸入)</label>
-                       <select required className="w-full bg-slate-50 border border-slate-200 rounded-2xl p-3 text-sm font-black outline-none" value={expenseData.employeeId} onChange={e => {
-                         const nextId = e.target.value;
-                         const nextEmp = employees.find(em => em.id === nextId);
-                         const canUseEdu = nextEmp && isFormalEmployeeType(nextEmp.type);
-                         setExpenseData(prev => ({
-                           ...prev,
-                           employeeId: nextId,
-                           category: (!canUseEdu && prev.category === '進修補助') ? '器材耗材' : prev.category
-                         }));
-                         setExpenseFeedback(null);
-                       }}>
+                       <select required className="w-full bg-slate-50 border border-slate-200 rounded-2xl p-3 text-sm font-black outline-none" value={expenseData.employeeId} onChange={e => { setExpenseData({...expenseData, employeeId: e.target.value}); setExpenseError(''); }}>
                          <option value="">-- 選擇請款人 --</option>
-                         {employees.map(e => <option key={e.id} value={e.id}>{e.name} ({getCoachTypeLabel(e.type)})</option>)}
+                         {(expenseData.category === 'training' ? employees.filter(e => !e.isResigned && isFormalCoach(e.type)) : employees.filter(e => !e.isResigned)).map(e => (
+                           <option key={e.id} value={e.id}>{e.name} {isFormalCoach(e.type) ? '(正職)' : ''}</option>
+                         ))}
                        </select>
                      </div>
                    ) : null}
-
-                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                     <div className="space-y-1">
-                       <label className="text-[10px] text-slate-400 uppercase">消費/發生日期</label>
-                       <input type="date" required className="w-full bg-slate-50 border border-slate-200 rounded-2xl p-3 text-sm font-black outline-none font-mono" value={expenseData.date} onChange={e => setExpenseData({...expenseData, date: e.target.value})} />
-                     </div>
-                     <div className="space-y-1">
-                       <label className="text-[10px] text-slate-400 uppercase">常見請款項目分類</label>
-                       <select required className="w-full bg-slate-50 border border-slate-200 rounded-2xl p-3 text-sm font-black outline-none focus:border-indigo-400" value={expenseData.category} onChange={e => { setExpenseData({...expenseData, category: e.target.value}); setExpenseFeedback(null); }}>
-                         {EXPENSE_CATEGORIES.map(cat => {
-                           if (cat.formalOnly && !targetIsFormal) return null;
-                           return <option key={cat.id} value={cat.id}>{cat.label}</option>;
-                         })}
-                       </select>
-                     </div>
-                   </div>
-
                    <div className="space-y-1">
-                     <label className="text-[10px] text-slate-400 uppercase">詳細補充細節 (品項 / 課程名稱 / 用途說明)</label>
-                     <textarea required rows={3} placeholder={expenseData.category === '進修補助' ? '請填寫進修課程名稱、主辦單位、上課日期等細節...' : '請詳細補充消費品項、數量與用途說明（例如：購買飲水機濾心 2 支、學員講座點心）...'} className="w-full bg-slate-50 border border-slate-200 rounded-2xl p-3 text-sm font-black outline-none focus:border-indigo-400 resize-none" value={expenseData.item} onChange={e => setExpenseData({...expenseData, item: e.target.value})} />
+                     <label className="text-[10px] text-slate-400 uppercase">{expenseData.category === 'training' ? '進修課程 / 繳費日期 (依此決定歸屬年度)' : '消費/發生日期'}</label>
+                     <input type="date" required className="w-full bg-slate-50 border border-slate-200 rounded-2xl p-3 text-sm font-black outline-none" value={expenseData.date} onChange={e => { setExpenseData({...expenseData, date: e.target.value}); setExpenseError(''); }} />
                    </div>
-
+                   <div className="space-y-1">
+                     <label className="text-[10px] text-slate-400 uppercase">{expenseData.category === 'training' ? '進修課程名稱 / 機構說明' : '請款項目 / 說明'}</label>
+                     <input type="text" required placeholder={expenseData.category === 'training' ? "例如：肌內效貼紮認證研習、運動按摩進階課程..." : "例如：購買飲水機濾心、學員活動點心..."} className="w-full bg-slate-50 border border-slate-200 rounded-2xl p-3 text-sm font-black outline-none" value={expenseData.item} onChange={e => setExpenseData({...expenseData, item: e.target.value})} />
+                   </div>
                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                      <div className="space-y-1">
                        <label className="text-[10px] text-slate-400 uppercase">發票 / 憑證種類</label>
@@ -3236,7 +3284,6 @@ const App = () => {
                          <option value="電子發票">電子發票</option>
                          <option value="紙本發票">紙本發票</option>
                          <option value="收據">收據</option>
-                         <option value="研習/課程收據">研習/課程收據</option>
                          <option value="其他">其他 (自行填寫)</option>
                        </select>
                      </div>
@@ -3247,17 +3294,67 @@ const App = () => {
                        </div>
                      )}
                    </div>
-                   <div className="space-y-1">
-                     <label className="text-[10px] text-slate-400 uppercase">金額 (元)</label>
-                     <input type="number" required min="1" placeholder="請輸入請款金額" className={`w-full bg-slate-50 border rounded-2xl p-3 text-xl font-black outline-none shadow-inner ${isExceedingEdu ? 'border-rose-400 text-rose-600 bg-rose-50/40' : 'border-slate-200 text-indigo-600'}`} value={expenseData.amount} onChange={e => { setExpenseData({...expenseData, amount: e.target.value}); setExpenseFeedback(null); }} />
-                     {expenseData.category === '進修補助' && eduStatus?.eligible && reqAmt > 0 && (
-                       <div className={`text-xs mt-2 px-3 py-2 rounded-xl border flex justify-between items-center ${isExceedingEdu ? 'bg-rose-50 text-rose-600 border-rose-200' : 'bg-indigo-50 text-indigo-700 border-indigo-200'}`}>
-                         <span>{isExceedingEdu ? '⚠ 超過年度可用進修補助額度' : '本次申請後預估剩餘額度'}</span>
-                         <span className="font-mono font-black text-sm">{isExceedingEdu ? `超額 $${(reqAmt - eduStatus.remainingAmount).toLocaleString()}` : `$${previewRemaining.toLocaleString()}`}</span>
+
+                   {expenseData.category === 'training' ? (() => {
+                     const targetEmpId = userRole === 'boss' ? expenseData.employeeId : loggedInCoachId;
+                     const targetEmp = employees.find(e => e.id === targetEmpId);
+                     const expYear = (expenseData.date || getLocalDateString()).slice(0, 4);
+                     const stat = targetEmpId ? getTrainingSubsidySummary(targetEmpId, expYear) : { annualLimit: 8000, remaining: 8000 };
+                     const rawHalf = Math.round((Number(expenseData.courseTotalFee) || 0) * CONFIG.trainingSubsidyRate);
+                     const actualSubsidy = Math.min(rawHalf, stat.remaining);
+                     const afterRemaining = Math.max(0, stat.remaining - actualSubsidy);
+
+                     return (
+                       <div className="space-y-4">
+                         <div className="space-y-1">
+                           <label className="text-[10px] text-emerald-600 uppercase">進修課程總費用 (元)</label>
+                           <input
+                             type="number"
+                             required
+                             min="1"
+                             placeholder="請輸入上課原價總費用"
+                             className="w-full bg-emerald-50/50 border border-emerald-200 rounded-2xl p-3 text-xl text-emerald-700 font-black outline-none shadow-inner"
+                             value={expenseData.courseTotalFee}
+                             onChange={e => { setExpenseData({...expenseData, courseTotalFee: e.target.value}); setExpenseError(''); }}
+                           />
+                         </div>
+                         {targetEmp && !isFormalCoach(targetEmp.type) ? (
+                           <div className="p-4 bg-rose-50 border border-rose-200 rounded-2xl text-xs text-rose-600">
+                             ⚠ 此補助僅適用於正職員工（正式 A / 正式 B）。
+                           </div>
+                         ) : (
+                           <div className="p-5 bg-emerald-50 border border-emerald-200 rounded-2xl space-y-2 text-xs">
+                             <div className="flex justify-between text-slate-600">
+                               <span>{expYear} 年度目前剩餘額度：</span>
+                               <span className="font-mono font-black text-slate-800">${stat.remaining.toLocaleString()}</span>
+                             </div>
+                             <div className="flex justify-between text-emerald-700">
+                               <span>公司負擔 50% 實核補助金額：</span>
+                               <span className="font-mono font-black text-lg text-emerald-600">${actualSubsidy.toLocaleString()}</span>
+                             </div>
+                             {rawHalf > stat.remaining && (
+                               <div className="text-[10px] text-amber-600 font-sans">
+                                 * 課程 50% 費用 (${rawHalf.toLocaleString()}) 超過年度剩餘額度，系統將自動以剩餘額度 ${stat.remaining.toLocaleString()} 計入。
+                               </div>
+                             )}
+                             <div className="flex justify-between pt-2 border-t border-emerald-200 text-emerald-800">
+                               <span>本次扣除後 {expYear} 年度剩餘：</span>
+                               <span className="font-mono font-black">${afterRemaining.toLocaleString()}</span>
+                             </div>
+                           </div>
+                         )}
                        </div>
-                     )}
-                   </div>
-                   <button type="submit" disabled={isExceedingEdu} className="w-full bg-indigo-600 text-white py-4 rounded-3xl font-black shadow-lg hover:bg-indigo-700 transition active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed">送出請款</button>
+                     );
+                   })() : (
+                     <div className="space-y-1">
+                       <label className="text-[10px] text-slate-400 uppercase">金額 (元)</label>
+                       <input type="number" required placeholder="請輸入請款金額" className="w-full bg-slate-50 border border-slate-200 rounded-2xl p-3 text-xl text-indigo-600 font-black outline-none shadow-inner" value={expenseData.amount} onChange={e => setExpenseData({...expenseData, amount: e.target.value})} />
+                     </div>
+                   )}
+
+                   <button type="submit" className={`w-full text-white py-4 rounded-3xl font-black shadow-lg transition active:scale-95 ${expenseData.category === 'training' ? 'bg-emerald-600 hover:bg-emerald-700' : 'bg-indigo-600 hover:bg-indigo-700'}`}>
+                     {expenseData.category === 'training' ? '送出進修補助申請' : '送出請款'}
+                   </button>
                  </form>
                </div>
 
@@ -3265,28 +3362,29 @@ const App = () => {
                  <div className="flex justify-between items-center mb-8 border-b border-slate-100 pb-6">
                     <h2 className="text-2xl text-slate-800 flex items-center gap-4 tracking-tighter">請款紀錄與簽核</h2>
                  </div>
-                 <div className="space-y-4 max-h-[640px] overflow-y-auto pr-2">
-                    {expenses.filter(exp => userRole === 'boss' || exp.employeeId === loggedInCoachId).sort((a,b) => (b.createdAt || '').localeCompare(a.createdAt || '')).map(exp => {
+                 <div className="space-y-4 max-h-[600px] overflow-y-auto pr-2">
+                    {expenses.filter(exp => userRole === 'boss' || exp.employeeId === loggedInCoachId).sort((a,b) => b.createdAt.localeCompare(a.createdAt)).map(exp => {
                       const emp = employees.find(e => e.id === exp.employeeId);
                       if (!emp) return null;
-                      const catObj = EXPENSE_CATEGORIES.find(c => c.id === exp.category);
                       return (
                         <div key={exp.id} className={`p-5 rounded-3xl border flex flex-col md:flex-row md:items-center justify-between gap-4 transition-all ${exp.status === 'pending' ? 'bg-amber-50/30 border-amber-200 shadow-sm' : 'bg-slate-50 border-slate-100'}`}>
                            <div className="flex gap-4 items-start">
-                             <div className="w-12 h-12 rounded-xl bg-slate-200 flex items-center justify-center text-xl font-black shrink-0">{emp.name[0]}</div>
+                             <div className={`w-12 h-12 rounded-xl flex items-center justify-center text-xl font-black shrink-0 ${exp.category === 'training' ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-200'}`}>{exp.category === 'training' ? <GraduationCap size={22}/> : emp.name[0]}</div>
                              <div>
                                <div className="flex items-center gap-2 mb-1 flex-wrap">
                                  <span className="text-lg font-black text-slate-800">{emp.name}</span>
-                                 <span className={`text-[10px] px-2 py-0.5 rounded-lg border ${catObj ? catObj.color : 'bg-slate-100 text-slate-600 border-slate-200'}`}>
-                                   {exp.category || '其他雜支'}
-                                 </span>
-                                 <span className="text-sm font-mono text-indigo-600 font-black">${Number(exp.amount || 0).toLocaleString()}</span>
+                                 <span className="text-sm font-mono text-indigo-600 font-black">${exp.amount.toLocaleString()}</span>
+                                 {exp.category === 'training' && (
+                                   <span className="text-[10px] bg-emerald-100 text-emerald-700 px-2 py-0.5 rounded border border-emerald-200">
+                                     🎓 進修補助 50% {exp.courseTotalFee ? `(原價 $${Number(exp.courseTotalFee).toLocaleString()})` : ''}
+                                   </span>
+                                 )}
                                </div>
                                <div className="text-xs text-slate-500 font-black mb-1 flex gap-2 items-center flex-wrap">
                                   <span className="font-mono bg-slate-200 px-1.5 py-0.5 rounded text-slate-600">{exp.date}</span> 
                                   {exp.invoiceType && <span className="bg-sky-50 text-sky-600 px-1.5 py-0.5 rounded border border-sky-100">{exp.invoiceType}</span>}
+                                  <span>{exp.item}</span>
                                </div>
-                               <p className="text-xs text-slate-600 font-sans mt-1 whitespace-pre-wrap">{exp.item}</p>
                              </div>
                            </div>
                            
@@ -3302,7 +3400,7 @@ const App = () => {
                                 )
                              ) : (
                                 <span className={`px-3 py-1.5 rounded-xl text-xs font-black border ${exp.status === 'approved' ? 'bg-emerald-50 text-emerald-600 border-emerald-200' : 'bg-rose-50 text-rose-600 border-rose-200'}`}>
-                                   {exp.status === 'approved' ? '已核准撥款 (計入財報)' : '已駁回'}
+                                   {exp.status === 'approved' ? (exp.category === 'training' ? '已核准補助 (已扣年度額度)' : '已核准撥款 (計入財報)') : '已駁回'}
                                 </span>
                              )}
                            </div>
@@ -3315,8 +3413,6 @@ const App = () => {
                  </div>
                </div>
             </div>
-              );
-            })()}
           </div>
         )}
 
@@ -3399,13 +3495,14 @@ const App = () => {
                   <div className="flex gap-2 mb-6 bg-slate-100 p-1.5 rounded-2xl">
                     <button type="button" onClick={() => {
                       setAthleteMode('buy');
-                      setLogData(prev => ({...prev, paymentMethod: '現金', classes: '0', salesAthlete: '1', classDuration: 'athlete_buy', employeeId: employees[0]?.id || ''}));
+                      const firstActiveId = employees.find(e => !e.isResigned)?.id || '';
+                      setLogData(prev => ({...prev, paymentMethod: '現金', classes: '0', salesAthlete: '1', classDuration: 'athlete_buy', employeeId: userRole === 'coach' ? loggedInCoachId : firstActiveId}));
                     }} className={`flex-1 py-3 rounded-xl text-sm font-black transition-all ${athleteMode === 'buy' ? 'bg-amber-600 text-white shadow-md' : 'text-slate-500 hover:text-slate-700'}`}>
                       💰 儲值包 (買點數)
                     </button>
                     <button type="button" onClick={() => {
                       setAthleteMode('deduct');
-                      setLogData(prev => ({...prev, paymentMethod: '代扣', classes: '3', classDuration: 'athlete_90min', salesAthlete: '0', employeeId: ''}));
+                      setLogData(prev => ({...prev, paymentMethod: '代扣', classes: '3', classDuration: 'athlete_90min', salesAthlete: '0', employeeId: userRole === 'coach' ? loggedInCoachId : ''}));
                     }} className={`flex-1 py-3 rounded-xl text-sm font-black transition-all ${athleteMode === 'deduct' ? 'bg-amber-600 text-white shadow-md' : 'text-slate-500 hover:text-slate-700'}`}>
                       ⏱️ 隨堂扣點
                     </button>
@@ -3450,10 +3547,10 @@ const App = () => {
                 )}
 
                 <form onSubmit={handleAddLog} className="space-y-4">
-                  <select required className="w-full bg-slate-50 border border-slate-200 rounded-2xl px-5 py-4 text-sm font-black outline-none shadow-sm" value={logData.employeeId} onChange={(e) => setLogData({...logData, employeeId: e.target.value})}>
+                  <select required className="w-full bg-slate-50 border border-slate-200 rounded-2xl px-5 py-4 text-sm font-black outline-none shadow-sm" value={logData.employeeId} onChange={(e) => setLogData({...logData, employeeId: e.target.value})} disabled={userRole === 'coach'}>
                     <option value="">-- 上課/銷售 教練 --</option>
                     {userRole === 'boss' && activeTab === 'daily' && dailyOpMode === 'deduct' && <option value="COMPANY_REVENUE">🏢 公司活動收入 (計入總營收)</option>}
-                    {employees.map(e => <option key={e.id} value={e.id}>{e.name}</option>)}
+                    {(userRole === 'coach' ? employees.filter(e => e.id === loggedInCoachId) : employees.filter(e => !e.isResigned)).map(e => <option key={e.id} value={e.id}>{e.name}</option>)}
                   </select>
                   
                   <div className="relative">
@@ -3520,32 +3617,26 @@ const App = () => {
                   {activeTab === 'daily' && (
                     <div className="p-5 bg-sky-50 rounded-[2rem] border border-sky-100 space-y-3 shadow-inner">
                       <p className="text-[9px] text-sky-600 font-black italic flex items-center gap-2 uppercase tracking-widest"><Gift size={12}/> 課程轉介教練</p>
-                      <select className="w-full bg-white border border-sky-200 rounded-xl px-4 py-3 text-xs font-black outline-none shadow-sm" value={logData.referralSourceId} onChange={(e) => setLogData({...logData, referralSourceId: e.target.value})}><option value="">-- 無轉介教練 --</option>{employees.map(e => <option key={e.id} value={e.id}>{e.name} 老師 (推薦人)</option>)}</select>
+                      <select className="w-full bg-white border border-sky-200 rounded-xl px-4 py-3 text-xs font-black outline-none shadow-sm" value={logData.referralSourceId} onChange={(e) => setLogData({...logData, referralSourceId: e.target.value})}><option value="">-- 無轉介教練 --</option>{employees.filter(e => !e.isResigned).map(e => <option key={e.id} value={e.id}>{e.name} 老師 (推薦人)</option>)}</select>
                     </div>
                   )}
                   
                   {activeTab === 'athlete' && athleteMode === 'deduct' && (
-                    <div className="space-y-2">
-                      <div className="grid grid-cols-1 md:grid-cols-3 gap-4 font-mono">
-                        <input type="text" placeholder="時段 (例 14:00)" className="w-full bg-slate-50 border border-slate-200 rounded-xl p-3 shadow-inner text-sm font-black outline-none" value={logData.sessionTime} onChange={(e) => setLogData({...logData, sessionTime: e.target.value})} />
-                        <div className="w-full md:col-span-2 flex gap-2">
-                          <div className="relative flex-1">
-                            <input type="number" step="30" min="30" placeholder="上課分鐘數" className="w-full bg-slate-50 border border-slate-200 rounded-xl p-3 shadow-inner text-sm font-black outline-none text-amber-600 pl-14" value={logData.classDuration?.startsWith('athlete_') ? logData.classDuration.split('_')[1].replace('min','') : '90'} onChange={(e) => {
-                                const mins = e.target.value;
-                                const pts = Math.max(1, Math.floor(Number(mins) / 30)).toString();
-                                setLogData({...logData, classDuration: `athlete_${mins}min`, classes: pts});
-                            }} />
-                            <span className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400 text-xs font-black">時間</span>
-                          </div>
-                          <div className="w-1/3 bg-slate-100 border border-slate-200 rounded-xl p-3 shadow-inner text-sm font-black text-amber-700 flex items-center justify-center">
-                            扣 {logData.classes} 點
-                          </div>
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-4 font-mono">
+                      <input type="text" placeholder="時段 (例 14:00)" className="w-full bg-slate-50 border border-slate-200 rounded-xl p-3 shadow-inner text-sm font-black outline-none" value={logData.sessionTime} onChange={(e) => setLogData({...logData, sessionTime: e.target.value})} />
+                      <div className="w-full md:col-span-2 flex gap-2">
+                        <div className="relative flex-1">
+                          <input type="number" step="30" min="30" placeholder="上課分鐘數" className="w-full bg-slate-50 border border-slate-200 rounded-xl p-3 shadow-inner text-sm font-black outline-none text-amber-600 pl-14" value={logData.classDuration?.startsWith('athlete_') ? logData.classDuration.split('_')[1].replace('min','') : '90'} onChange={(e) => {
+                              const mins = e.target.value;
+                              const pts = Math.max(1, Math.floor(Number(mins) / 30)).toString();
+                              setLogData({...logData, classDuration: `athlete_${mins}min`, classes: pts});
+                          }} />
+                          <span className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400 text-xs font-black">時間</span>
+                        </div>
+                        <div className="w-1/3 bg-slate-100 border border-slate-200 rounded-xl p-3 shadow-inner text-sm font-black text-amber-700 flex items-center justify-center">
+                          扣 {logData.classes} 點
                         </div>
                       </div>
-                      <p className="text-[11px] text-amber-700 bg-amber-50 border border-amber-200/70 rounded-xl px-3 py-2 flex items-center justify-between">
-                        <span>教練抽成基準：依各職位比例按原價計算（優惠由公司吸收）</span>
-                        <span className="font-mono font-black">${getAthleteOriginalPrice(logData.classDuration).toLocaleString()}</span>
-                      </p>
                     </div>
                   )}
 
@@ -3556,7 +3647,6 @@ const App = () => {
                         <option value="90min">90 min 課程 ($2500)</option>
                         <option value="60min">60 min 課程 ($1800)</option>
                         <option value="120min">120 min 課程 ($3400)</option>
-                        <option value="2p_120min">2人 120 min 課程 ($4000)</option>
                         <option value="150min">150 min 課程 ($4300)</option>
                       </select>
                       {logData.employeeId === 'COMPANY_REVENUE' || isFormActivityProject ? (
@@ -3771,7 +3861,6 @@ const App = () => {
                                   classCashRev = Number(log.classes) * 750;
                               } else {
                                   const X = log.classFee ? Number(log.classFee) : (
-                                      log.classDuration === '2p_120min' ? 4000 :
                                       log.classDuration === '150min' ? 4300 :
                                       log.classDuration === '120min' ? 3400 :
                                       log.classDuration === '60min' || log.classDuration === 'overtime60min' ? 1800 : 
@@ -3801,7 +3890,6 @@ const App = () => {
                                       {(log.classDuration?.startsWith('athlete_') && log.classDuration !== 'athlete_buy') && <span className="text-amber-600 font-black">({log.classDuration.split('_')[1]})</span>}
                                       {log.classDuration === '60min' && <span className="text-indigo-500 font-black">60m</span>}
                                       {log.classDuration === '120min' && <span className="text-indigo-500 font-black">120m</span>}
-                                      {log.classDuration === '2p_120min' && <span className="text-indigo-500 font-black">2人120m</span>}
                                       {log.classDuration === '150min' && <span className="text-indigo-500 font-black">150m</span>}
                                       {log.classDuration === 'overtime30min' && <span className="text-rose-500 font-black">加時30m(舊)</span>}
                                       {log.classDuration === 'overtime60min' && <span className="text-rose-500 font-black">加時60m(舊)</span>}
@@ -3856,28 +3944,48 @@ const App = () => {
             <div className="overflow-x-auto text-sm text-slate-600 font-black">
               <table className="w-full text-left border-collapse">
                 <thead className="bg-slate-100 text-[10px] text-slate-500 uppercase tracking-widest font-black">
-                  <tr><th className="px-12 py-10">教練姓名</th><th className="px-8 py-10 text-center">類型 / 底薪扣款</th><th className="px-8 py-10 text-center">月總堂數</th><th className="px-8 py-10 text-center text-amber-600">推銷獎金</th><th className="px-8 py-10 text-center text-fuchsia-500">不固定薪資</th><th className="px-12 py-10 text-right">實領總計</th></tr>
+                  <tr><th className="px-12 py-10">教練姓名</th><th className="px-8 py-10 text-center">類型 / 品質門檻</th><th className="px-8 py-10 text-center">月總堂數</th><th className="px-8 py-10 text-center text-amber-600">推銷/完課獎金</th><th className="px-8 py-10 text-center text-fuchsia-500">不固定薪資</th><th className="px-12 py-10 text-right">實領總計</th></tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
                   {employees.map((emp) => {
                     const p = calculateSettlement(emp.id, summaryMonth);
                     if (!p) return null;
+                    if (emp.isResigned && p.totalClasses === 0 && p.grossSalary === 0) return null;
                     return (
-                      <tr key={emp.id} className="hover:bg-slate-50 transition-all font-black">
+                      <tr key={emp.id} className={`hover:bg-slate-50 transition-all font-black ${emp.isResigned ? 'bg-slate-50/60 opacity-85' : ''}`}>
                         <td className="px-12 py-12">
                           <button onClick={() => setSelectedCoachForDetails(emp)} className="text-2xl tracking-tighter text-slate-800 hover:text-amber-600 hover:underline decoration-amber-400 underline-offset-4 transition-all active:scale-95 text-left outline-none flex items-center gap-2">
-                            {emp.name} <Search size={14} className="text-slate-300"/>
+                            {emp.name}
+                            {emp.isResigned && <span className="text-[10px] bg-slate-200 text-slate-500 px-2 py-0.5 rounded-lg">已離職</span>}
+                            <Search size={14} className="text-slate-300"/>
                           </button>
                         </td>
                         <td className="px-8 py-12 text-center">
                           <span className={`text-[10px] px-3 py-1 rounded-lg text-white font-black ${emp.type?.startsWith('formal') ? 'bg-amber-600' : (emp.type?.startsWith('temp') ? 'bg-slate-400' : (emp.type?.startsWith('probation') ? 'bg-sky-500' : 'bg-indigo-500'))}`}>{p.typeLabel}</span>
                           {(emp.isBossNoPay || emp.name === '顏秀如') && <span className="block mt-2 text-[9px] text-rose-500 font-black tracking-widest bg-rose-50 border border-rose-200 px-2 py-0.5 rounded">負責人(無底薪)</span>}
                           {p.leaveDeduction > 0 && <span className="block mt-2 text-[9px] text-rose-600 bg-rose-50 border border-rose-200 px-2 py-1 rounded">請假扣薪 -${p.leaveDeduction.toLocaleString()}</span>}
+                          {isTempCoach(emp.type) && p.tempTierBonusPotential > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => handleToggleTempQualityPass(emp.id, summaryMonth, p.tempQualityPass)}
+                              title="點擊切換承攬階梯獎金「基本品質門檻」（無客訴、紀錄準時填寫、無臨時無故請假）"
+                              className={`mt-2 mx-auto flex items-center justify-center gap-1 text-[10px] px-2.5 py-1 rounded-lg border transition active:scale-95 ${p.tempQualityPass ? 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100' : 'bg-rose-50 text-rose-600 border-rose-200 hover:bg-rose-100'}`}
+                            >
+                              <Award size={12} /> {p.tempQualityPass ? '品質達標 (啟動加碼)' : '未達品質門檻 (停發)'}
+                            </button>
+                          )}
                         </td>
                         <td className="px-8 py-12 text-center text-4xl font-mono text-slate-800">{formatClasses(p.totalClasses)}</td>
-            <td className="px-8 py-12 text-center text-2xl font-mono text-amber-600">${p.totalBonus.toLocaleString()}</td>
-            <td className="px-8 py-12 text-center text-2xl font-mono text-fuchsia-500">${p.totalEventSupport.toLocaleString()}</td>
-            <td className="px-12 py-12 text-right"> <div className="bg-amber-600 text-white px-10 py-6 rounded-[2.5rem] font-black text-4xl shadow-2xl tracking-tighter font-mono">${(p.grossSalary || 0).toLocaleString()}</div> </td>
+                        <td className="px-8 py-12 text-center">
+                          <div className="text-2xl font-mono text-amber-600">${(p.totalBonus + (p.tempTierBonus || 0)).toLocaleString()}</div>
+                          {p.tempTierBonusPotential > 0 && (
+                            <div className={`text-[10px] mt-1 px-2 py-0.5 rounded border w-fit mx-auto ${p.tempQualityPass ? 'bg-amber-50 text-amber-700 border-amber-200' : 'bg-slate-100 text-slate-400 border-slate-200 line-through'}`}>
+                              完課階梯 +${p.tempTierBonusPotential.toLocaleString()}
+                            </div>
+                          )}
+                        </td>
+                        <td className="px-8 py-12 text-center text-2xl font-mono text-fuchsia-500">${p.totalEventSupport.toLocaleString()}</td>
+                        <td className="px-12 py-12 text-right"> <div className="bg-amber-600 text-white px-10 py-6 rounded-[2.5rem] font-black text-4xl shadow-2xl tracking-tighter font-mono">${(p.grossSalary || 0).toLocaleString()}</div> </td>
                       </tr>
                     );
                   })}
@@ -3938,7 +4046,6 @@ const App = () => {
                             {row.specialEventType ? row.specialEventType :
                              row.classDuration === 'athlete_buy' ? '運動員儲值' :
                              row.classDuration?.startsWith('athlete_') ? `運動員專案 (${row.classDuration.split('_')[1]})` :
-                             row.classDuration === '2p_120min' ? '2人 120 min 課程' :
                              row.classDuration === 'overtime30min' ? '加時 30 min (歷史)' :
                              row.classDuration === 'overtime60min' ? '加時 60 min (歷史)' :
                              `一般課程 (${row.classDuration})`}
@@ -4018,6 +4125,22 @@ const App = () => {
                         </div>
                       ) : null;
                   })()}
+                  {isTempCoach(activeDetailCoach?.type) && (
+                    <div className="flex flex-col border-l border-slate-200 pl-8">
+                      <span className="text-[10px] text-amber-600 uppercase tracking-widest mb-1 flex items-center gap-1"><Award size={12}/> 承攬階梯完課獎金 (季度試行)</span>
+                      {detailSettlement?.tempTierBonusPotential > 0 ? (
+                        <span className={`text-xs font-black ${detailSettlement?.tempQualityPass ? 'text-emerald-600' : 'text-rose-500'}`}>
+                          {detailSettlement?.tempQualityPass
+                            ? `已達標 +$${detailSettlement.tempTierBonus.toLocaleString()} (符合品質門檻)`
+                            : `未通過品質門檻 (原 +$${detailSettlement.tempTierBonusPotential.toLocaleString()} 停發)`}
+                        </span>
+                      ) : (
+                        <span className="text-xs text-slate-400 font-sans">
+                          再完課 {Math.max(0, 10 - (detailSettlement?.totalClasses || 0))} 堂解鎖 +$1,000
+                        </span>
+                      )}
+                    </div>
+                  )}
                 </div>
                 <div className="flex flex-col items-end w-full md:w-auto">
                   <span className="text-[10px] text-emerald-600/70 uppercase tracking-widest mb-1">估計實領總計</span>
@@ -4059,7 +4182,7 @@ const App = () => {
                   
                   <div className="p-6 bg-slate-50 rounded-3xl space-y-4 border border-slate-100 shadow-inner">
                     <p className="text-[10px] text-amber-600 uppercase font-black italic tracking-widest flex items-center gap-2"><Briefcase size={14}/> {newCust.customerType === 'activity' ? '專案負責/開發教練' : '開發與介紹鏈結'}</p>
-                    <div className="space-y-1"><p className="text-[9px] text-slate-400 pl-1">主要開發教練 (Developer)</p><select className="w-full bg-white border border-slate-200 rounded-xl p-3 text-xs font-black outline-none shadow-sm" value={newCust.referrerId} onChange={(e) => setNewCust({...newCust, referrerId: e.target.value})}><option value="">-- 無固定開發教練 --</option>{employees.map(e => <option key={e.id} value={e.id}>{e.name} 教練</option>)}</select></div>
+                    <div className="space-y-1"><p className="text-[9px] text-slate-400 pl-1">主要開發教練 (Developer)</p><select className="w-full bg-white border border-slate-200 rounded-xl p-3 text-xs font-black outline-none shadow-sm" value={newCust.referrerId} onChange={(e) => setNewCust({...newCust, referrerId: e.target.value})}><option value="">-- 無固定開發教練 --</option>{employees.filter(e => !e.isResigned).map(e => <option key={e.id} value={e.id}>{e.name} 教練</option>)}</select></div>
                     {newCust.customerType !== 'activity' && (
                       <div className="space-y-1"><p className="text-[9px] text-slate-400 pl-1">介紹學員 (Referral)</p><select className="w-full bg-white border border-slate-200 rounded-xl p-3 text-xs font-black outline-none shadow-sm" value={newCust.referredByCustomerId} onChange={(e) => setNewCust({...newCust, referredByCustomerId: e.target.value})}><option value="">-- 直接客戶 (無介紹) --</option>{customers.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</select></div>
                     )}
@@ -4117,21 +4240,7 @@ const App = () => {
         {activeTab === 'employees' && userRole === 'boss' && (
           <div className="max-w-4xl mx-auto space-y-8 animate-in zoom-in font-black">
              <div className="bg-white p-12 rounded-[3.5rem] shadow-xl border border-slate-200">
-                <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 mb-10">
-                  <h2 className="text-3xl font-black flex items-center gap-4 text-slate-800 italic underline decoration-amber-500">教練管理系統</h2>
-                  <div>
-                    <input type="file" id="coach-json-upload" accept=".json" className="hidden" onChange={handleImportCoachesFile} />
-                    <label htmlFor="coach-json-upload" className="bg-slate-900 text-white px-6 py-3.5 rounded-2xl text-xs font-black shadow-lg hover:bg-slate-800 active:scale-95 transition flex items-center gap-2 cursor-pointer">
-                      <Upload size={16} /> 匯入教練資料 (JSON)
-                    </label>
-                  </div>
-                </div>
-                {importFeedback && (
-                  <div className={`mb-6 p-4 rounded-2xl border text-sm font-black flex items-center justify-between ${importFeedback.type === 'success' ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-rose-50 text-rose-700 border-rose-200'}`}>
-                    <span>{importFeedback.text}</span>
-                    <button type="button" onClick={() => setImportFeedback(null)} className="opacity-60 hover:opacity-100"><X size={16}/></button>
-                  </div>
-                )}
+                <h2 className="text-3xl font-black mb-10 flex items-center gap-4 text-slate-800 italic underline decoration-amber-500">教練管理系統</h2>
                 <form onSubmit={handleAddEmployee} className="space-y-6">
                   <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-4">
                     <button type="button" onClick={() => setNewEmp({...newEmp, type: 'formalA'})} className={`py-4 px-2 rounded-[1.5rem] text-xs font-black transition-all ${newEmp.type === 'formalA' ? 'bg-amber-600 text-white shadow-xl' : 'bg-slate-100 text-slate-400 hover:bg-slate-200'}`}>正式 A</button>
@@ -4152,6 +4261,11 @@ const App = () => {
                   <div className="flex flex-col md:flex-row gap-4">
                     <input type="text" required placeholder="教練姓名" className="flex-1 bg-slate-50 border border-slate-200 rounded-3xl px-8 py-5 text-xl font-black outline-none focus:ring-2 focus:ring-amber-500 shadow-inner" value={newEmp.name} onChange={(e) => setNewEmp({...newEmp, name: e.target.value})} />
                     <input type="number" placeholder="固定底薪(若不填將帶入預設)" className="md:w-1/3 bg-slate-50 border border-slate-200 rounded-3xl px-8 py-5 text-xl font-black outline-none focus:ring-2 focus:ring-amber-500 shadow-inner text-indigo-600 placeholder:text-slate-300" value={newEmp.baseSalary || ''} onChange={(e) => setNewEmp({...newEmp, baseSalary: e.target.value})} />
+                  </div>
+
+                  <div className="space-y-1">
+                    <p className="text-[10px] text-slate-400 pl-2 uppercase font-black">夥伴登入密碼（選填，留空則由夥伴首次登入時自行設定）</p>
+                    <input type="text" placeholder="預設登入密碼 (至少4碼，可由夥伴自行修改)" className="w-full bg-slate-50 border border-slate-200 rounded-3xl px-6 py-4 text-sm font-mono font-black outline-none focus:ring-2 focus:ring-amber-500 shadow-inner text-slate-700" value={newEmp.loginPassword || ''} onChange={(e) => setNewEmp({...newEmp, loginPassword: e.target.value})} />
                   </div>
 
                   <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
@@ -4183,37 +4297,6 @@ const App = () => {
                   </label>
                   <button type="submit" className="w-full bg-amber-600 text-white py-7 rounded-[3rem] font-black text-2xl shadow-xl hover:bg-amber-500 active:scale-95 transition tracking-widest">建立團隊檔案</button>
                 </form>
-             </div>
-
-             {/* 正職年度進修補助額度設定面板 */}
-             <div className="bg-white p-10 rounded-[3.5rem] shadow-sm border border-indigo-200 font-sans">
-               <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 mb-6">
-                 <div>
-                   <h3 className="text-2xl font-black flex items-center gap-3 text-slate-800 tracking-tighter">
-                     <Sparkles size={26} className="text-indigo-600" /> 正職年度進修補助額度設定
-                   </h3>
-                   <p className="text-xs text-slate-400 mt-1">依照「正式 A」與「正式 B」分別設定每年固定補助上限，正職員工於「請款報帳」申請進修補助時將自動扣抵並顯示剩餘額度。</p>
-                 </div>
-               </div>
-               {eduSaveFeedback && (
-                 <div className="mb-5 p-4 rounded-2xl border bg-emerald-50 text-emerald-700 border-emerald-200 text-xs font-black flex items-center justify-between">
-                   <span>{eduSaveFeedback.text}</span>
-                   <button type="button" onClick={() => setEduSaveFeedback(null)}><X size={15}/></button>
-                 </div>
-               )}
-               <form onSubmit={handleSaveEduSubsidyConfig} className="grid grid-cols-1 md:grid-cols-3 gap-4 items-end">
-                 <div className="bg-indigo-50/60 p-5 rounded-3xl border border-indigo-100 space-y-2">
-                   <label className="text-xs font-black text-indigo-700 uppercase tracking-widest block">正式 A 年度額度 (元/年)</label>
-                   <input type="number" min="0" required className="w-full bg-white border border-indigo-200 rounded-2xl px-4 py-3 text-xl font-mono font-black text-indigo-700 outline-none focus:ring-2 focus:ring-indigo-400" value={eduSubsidyForm.formalA} onChange={(e) => setEduSubsidyForm(prev => ({ ...prev, formalA: e.target.value }))} placeholder="例如 10000" />
-                 </div>
-                 <div className="bg-violet-50/60 p-5 rounded-3xl border border-violet-100 space-y-2">
-                   <label className="text-xs font-black text-violet-700 uppercase tracking-widest block">正式 B 年度額度 (元/年)</label>
-                   <input type="number" min="0" required className="w-full bg-white border border-violet-200 rounded-2xl px-4 py-3 text-xl font-mono font-black text-violet-700 outline-none focus:ring-2 focus:ring-violet-400" value={eduSubsidyForm.formalB} onChange={(e) => setEduSubsidyForm(prev => ({ ...prev, formalB: e.target.value }))} placeholder="例如 6000" />
-                 </div>
-                 <button type="submit" className="w-full bg-indigo-600 text-white py-5 px-6 rounded-3xl font-black text-base shadow-lg hover:bg-indigo-700 active:scale-95 transition flex items-center justify-center gap-2 h-fit">
-                   <Save size={20} /> 儲存補助額度
-                 </button>
-               </form>
              </div>
 
              {/* 職位條件說明面板 */}
@@ -4252,6 +4335,10 @@ const App = () => {
                          <li>76 堂以上：46%</li>
                        </ul>
                      </div>
+                     <div className="border-t border-amber-200/50 pt-3">
+                       <span className="font-black text-emerald-700 bg-emerald-100 px-2 py-0.5 rounded mr-2">🎓 年度進修補助</span>
+                       <p className="mt-1">每年享有 <strong className="font-mono text-emerald-700">$8,000</strong> 進修補助額度（上課費用由公司負擔 50%），可至「請款報帳」提出申請。</p>
+                     </div>
                    </div>
                  </div>
 
@@ -4267,6 +4354,22 @@ const App = () => {
                      <div className="border-t border-slate-200 pt-3">
                        <span className="font-black text-slate-700 bg-slate-200 px-2 py-0.5 rounded mr-2">承攬 B</span>
                        <p className="mt-1">採固定高抽成制，每堂課皆抽取課費之 <strong className="font-mono text-sm text-slate-800">40%</strong>。</p>
+                     </div>
+                     <div className="border-t border-slate-200 pt-3 space-y-1.5">
+                       <div className="flex items-center justify-between">
+                         <span className="font-black text-amber-700 bg-amber-100 px-2 py-0.5 rounded">🏆 階梯完課獎金</span>
+                         <span className="text-[10px] bg-indigo-100 text-indigo-700 px-2 py-0.5 rounded font-black">季度試行三個月</span>
+                       </div>
+                       <ul className="list-disc pl-4 font-mono tracking-tighter text-slate-700">
+                         <li>單月滿 10 堂：加發 <strong>$1,000</strong></li>
+                         <li>單月滿 20 堂：加發 <strong>$2,500</strong></li>
+                         <li>單月滿 30 堂：加發 <strong>$5,000</strong></li>
+                       </ul>
+                       <p className="text-[10px] text-slate-500 leading-relaxed pt-1">
+                         <strong>A. 基本品質門檻：</strong>須符合「當月無客訴、課程紀錄準時填寫、無臨時無故請假」方可啟動。<br/>
+                         <strong>B. 計算基準：</strong>以當月 1 日至月底「實際完成並核銷」堂數為準（預約未到不算）。<br/>
+                         <strong>C. 試行彈性：</strong>先公告試行三個月，保留依實際營運微調級距之彈性。
+                       </p>
                      </div>
                    </div>
                  </div>
@@ -4300,23 +4403,64 @@ const App = () => {
              </div>
 
              <div className="space-y-4">
-                {employees.sort((a,b) => (b.createdAt || '').localeCompare(a.createdAt || '')).map(emp => (
-                  <div key={emp.id} className="bg-white p-8 rounded-[3rem] shadow-sm border border-slate-200 flex justify-between items-center group font-black">
-                    <div className="flex items-center gap-6">
-                      <div className={`w-16 h-16 rounded-2xl flex items-center justify-center text-2xl font-black ${emp.type?.startsWith('formal') ? 'bg-amber-600 text-white shadow-xl' : 'bg-slate-100 text-slate-400 border border-slate-200'}`}>{emp.name?.[0]}</div>
+                <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 bg-white px-8 py-5 rounded-[2rem] border border-slate-200 shadow-sm">
+                  <div className="flex items-center gap-3 text-sm">
+                    <span className="text-slate-800 font-black">在職夥伴：<span className="font-mono text-amber-600 text-lg">{employees.filter(e => !e.isResigned).length}</span> 人</span>
+                    <span className="text-slate-300">|</span>
+                    <span className="text-slate-500 font-black">已離職隱藏：<span className="font-mono text-slate-700 text-lg">{employees.filter(e => e.isResigned).length}</span> 人</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setShowResignedEmployees(prev => !prev)}
+                    className={`px-4 py-2 rounded-xl text-xs font-black border transition flex items-center gap-2 active:scale-95 ${showResignedEmployees ? 'bg-slate-800 text-white border-slate-800' : 'bg-slate-100 text-slate-600 border-slate-200 hover:bg-slate-200'}`}
+                  >
+                    {showResignedEmployees ? <><EyeOff size={14} /> 隱藏已離職教練</> : <><Eye size={14} /> 顯示已離職教練 ({employees.filter(e => e.isResigned).length})</>}
+                  </button>
+                </div>
+
+                {employees
+                  .filter(emp => showResignedEmployees ? true : !emp.isResigned)
+                  .sort((a,b) => Number(Boolean(a.isResigned)) - Number(Boolean(b.isResigned)) || (b.createdAt || '').localeCompare(a.createdAt || ''))
+                  .map(emp => (
+                  <div key={emp.id} className={`bg-white p-6 md:p-8 rounded-[3rem] shadow-sm border flex flex-col md:flex-row justify-between items-start md:items-center gap-4 group font-black transition-all ${emp.isResigned ? 'border-slate-300 bg-slate-50/80 opacity-80' : 'border-slate-200'}`}>
+                    <div className="flex items-center gap-5">
+                      <div className={`w-16 h-16 rounded-2xl flex items-center justify-center text-2xl font-black shrink-0 ${emp.isResigned ? 'bg-slate-300 text-white' : emp.type?.startsWith('formal') ? 'bg-amber-600 text-white shadow-xl' : 'bg-slate-100 text-slate-400 border border-slate-200'}`}>{emp.name?.[0]}</div>
                       <div>
-                        <h4 className="text-2xl font-black leading-none text-slate-800 flex items-center gap-3">
-                          {emp.name}
+                        <h4 className="text-2xl font-black leading-none text-slate-800 flex items-center flex-wrap gap-2">
+                          <span className={emp.isResigned ? 'line-through text-slate-500' : ''}>{emp.name}</span>
                           {(emp.isBossNoPay || emp.name === '顏秀如') && <span className="text-[10px] bg-rose-50 text-rose-500 border border-rose-200 px-2 py-1 rounded-lg tracking-widest leading-none">負責人</span>}
+                          {emp.isResigned && <span className="text-[10px] bg-slate-200 text-slate-600 border border-slate-300 px-2 py-1 rounded-lg tracking-widest leading-none">已離職 (停用登入)</span>}
                         </h4>
-                        <p className="text-xs text-slate-400 font-mono mt-1 italic tracking-widest flex items-center flex-wrap gap-2">
+                        <p className="text-xs text-slate-400 font-mono mt-2 italic tracking-widest flex items-center flex-wrap gap-2">
                            <span>{getCoachTypeLabel(emp.type)} {emp.type === 'project' && emp.projectTitle && `(${emp.projectTitle})`}</span>
                            {emp.startDate && <span className="bg-slate-100 text-slate-500 px-1.5 py-0.5 rounded font-sans text-[10px]">入職: {emp.startDate}</span>}
                            {((emp.baseSalary !== undefined && emp.baseSalary !== '') || getBaseSalaryDefaults(emp.type) > 0) && <span className="bg-indigo-50 text-indigo-500 px-1.5 py-0.5 rounded font-sans text-[10px]">底薪 ${(emp.baseSalary !== undefined && emp.baseSalary !== '' ? Number(emp.baseSalary) : getBaseSalaryDefaults(emp.type)).toLocaleString()}</span>}
+                           <span className={`px-2 py-0.5 rounded font-mono text-[10px] not-italic border flex items-center gap-1 ${emp.loginPassword ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-amber-50 text-amber-600 border-amber-200'}`}>
+                             <KeyRound size={11} /> 密碼：{emp.loginPassword || '尚未設定'}
+                           </span>
                         </p>
                       </div>
                     </div>
-                    <div className="flex gap-2 opacity-0 group-hover:opacity-100 transition-all font-black"><button onClick={() => setEditingEmployee(emp)} className="p-4 text-slate-300 hover:text-amber-600"><Edit2 size={24}/></button><button onClick={() => triggerDeleteEmployee(emp)} className="p-4 text-slate-300 hover:text-rose-500"><Trash2 size={24}/></button></div>
+                    <div className="flex flex-wrap items-center gap-2 font-black w-full md:w-auto justify-end">
+                      <button
+                        type="button"
+                        onClick={() => handleBossLoginAsCoach(emp)}
+                        title="以該員工視角登入檢視課務"
+                        className="px-3.5 py-2.5 bg-sky-50 text-sky-700 hover:bg-sky-100 border border-sky-200 rounded-xl text-xs font-black transition flex items-center gap-1.5 active:scale-95"
+                      >
+                        <LogIn size={14} /> 登入此帳號
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleToggleResigned(emp)}
+                        title={emp.isResigned ? '恢復在職狀態' : '設為離職並隱藏'}
+                        className={`px-3.5 py-2.5 rounded-xl text-xs font-black border transition flex items-center gap-1.5 active:scale-95 ${emp.isResigned ? 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100' : 'bg-slate-100 text-slate-600 border-slate-200 hover:bg-rose-50 hover:text-rose-600 hover:border-rose-200'}`}
+                      >
+                        {emp.isResigned ? <><UserCheck size={14} /> 恢復在職</> : <><UserMinus size={14} /> 離職隱藏</>}
+                      </button>
+                      <button onClick={() => setEditingEmployee(emp)} className="p-3 text-slate-400 hover:text-amber-600 bg-slate-50 rounded-xl border border-slate-100"><Edit2 size={18}/></button>
+                      <button onClick={() => triggerDeleteEmployee(emp)} className="p-3 text-slate-400 hover:text-rose-500 bg-slate-50 rounded-xl border border-slate-100"><Trash2 size={18}/></button>
+                    </div>
                   </div>
                 ))}
              </div>
@@ -4327,13 +4471,7 @@ const App = () => {
           <div className="max-w-4xl mx-auto animate-in zoom-in font-black">
              <div className="bg-white p-12 rounded-[3.5rem] shadow-xl border border-slate-200">
                 <div className="flex items-center gap-4 mb-4"><div className="bg-slate-900 p-4 rounded-3xl text-white shadow-lg"><Settings2 size={32} /></div><h2 className="text-3xl font-black text-slate-800 uppercase tracking-widest italic underline decoration-amber-500">系統資料庫遷移</h2></div>
-                <p className="text-slate-400 text-xs mb-10 tracking-widest leading-relaxed">跨版本數據匯入/匯出。亦支援直接匯入預約系統備份檔（自動解析 teacherProfiles 教練清單）。</p>
-                {importFeedback && (
-                  <div className={`mb-6 p-4 rounded-2xl border text-sm font-black flex items-center justify-between ${importFeedback.type === 'success' ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-rose-50 text-rose-700 border-rose-200'}`}>
-                    <span>{importFeedback.text}</span>
-                    <button type="button" onClick={() => setImportFeedback(null)} className="opacity-60 hover:opacity-100"><X size={16}/></button>
-                  </div>
-                )}
+                <p className="text-slate-400 text-xs mb-10 tracking-widest leading-relaxed">跨版本數據匯入/匯出。請先匯出 JSON 備份檔，再至新系統匯入即可完成資料遷移。</p>
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                   <div className="bg-amber-50 p-8 rounded-[2.5rem] border border-amber-200 flex flex-col items-center justify-center text-center gap-4 shadow-inner"><FileJson size={48} className="text-amber-500" /><h3 className="text-xl font-black text-amber-800">1. 下載舊版備份</h3><button onClick={handleExportDatabase} className="w-full bg-amber-600 text-white py-5 rounded-[2rem] font-black shadow-xl hover:bg-amber-700 active:scale-95 flex items-center justify-center gap-2"><Download size={20} /> 匯出資料庫</button></div>
                   <div className="bg-slate-50 p-8 rounded-[2.5rem] border border-slate-200 flex flex-col items-center justify-center text-center gap-4 shadow-inner relative"><Upload size={48} className="text-slate-400" /><h3 className="text-xl font-black text-slate-700">2. 匯入新版系統</h3><input type="file" id="db-upload" accept=".json" className="hidden" onChange={handleImportDatabase} /><label htmlFor="db-upload" className="w-full bg-slate-900 text-white py-5 rounded-[2rem] font-black shadow-xl hover:bg-slate-800 active:scale-95 flex items-center justify-center gap-2 cursor-pointer"><Upload size={20} /> 選擇檔案匯入</label></div>
@@ -4352,7 +4490,6 @@ const App = () => {
                   { id: 'coach', label: '教練貢獻', icon: TrendingUp },
                   { id: 'customer', label: '資產餘額', icon: Users },
                   { id: 'inventory', label: '商品庫存', icon: ShoppingCart },
-                  { id: 'expenses_analysis', label: '請款花費分析', icon: Receipt },
                   { id: 'risk', label: '風控/對帳', icon: ShieldAlert }
                 ].map(t => (
                   <button key={t.id} onClick={() => setActiveFinanceTab(t.id)} className={`px-6 py-3 rounded-xl font-black text-xs transition-all flex items-center justify-center gap-2 whitespace-nowrap ${activeFinanceTab === t.id ? 'bg-indigo-600 text-white shadow-md' : 'text-slate-500 hover:text-slate-700'}`}>
@@ -4500,9 +4637,14 @@ const App = () => {
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-100 text-slate-700">
-                        {analyzedData.payroll.map(coach => (
+                        {analyzedData.payroll.filter(coach => !coach.isResigned || coach.totalClasses > 0 || coach.grossPay > 0).map(coach => (
                           <tr key={coach.id} className="hover:bg-slate-50 transition-colors group">
-                            <td className="p-6 font-black text-base text-slate-800 sticky left-0 bg-white shadow-[1px_0_0_0_#f1f5f9] group-hover:bg-slate-50 z-10">{coach.name}</td>
+                            <td className="p-6 font-black text-base text-slate-800 sticky left-0 bg-white shadow-[1px_0_0_0_#f1f5f9] group-hover:bg-slate-50 z-10">
+                              <div className="flex items-center gap-1.5">
+                                {coach.name}
+                                {coach.isResigned && <span className="text-[9px] bg-slate-200 text-slate-500 px-1.5 py-0.5 rounded">已離職</span>}
+                              </div>
+                            </td>
                             <td className="p-6">
                               <div className="flex flex-col gap-2">
                                 <span className={`px-2 py-0.5 rounded text-[9px] uppercase tracking-widest w-fit ${coach.type?.startsWith('formal') ? 'bg-amber-100 text-amber-700' : coach.type?.startsWith('temp') ? 'bg-slate-200 text-slate-600' : coach.type?.startsWith('probation') ? 'bg-sky-100 text-sky-700' : 'bg-fuchsia-100 text-fuchsia-700'}`}>{getCoachTypeLabel(coach.type)}</span>
@@ -4514,7 +4656,10 @@ const App = () => {
                             </td>
                             <td className="p-6 text-right"><input type="number" value={customBaseSalaries[coach.id] ?? ''} onChange={(e) => setCustomBaseSalaries(prev => ({...prev, [coach.id]: Number(e.target.value)}))} className="w-20 px-3 py-2 bg-indigo-50 border border-indigo-100 rounded-xl text-right outline-none font-mono text-indigo-700" /></td>
                 <td className="p-6 text-right font-mono text-amber-600 font-black">${coach.classIncome.toLocaleString()}</td>
-                <td className="p-6 text-right text-emerald-600 font-mono">{coach.salesBonus > 0 ? `$${coach.salesBonus.toLocaleString()}` : '-'}</td>
+                <td className="p-6 text-right text-emerald-600 font-mono">
+                  {(coach.salesBonus + (coach.tempTierBonus || 0)) > 0 ? `$${(coach.salesBonus + (coach.tempTierBonus || 0)).toLocaleString()}` : '-'}
+                  {coach.tempTierBonus > 0 && <div className="text-[9px] text-amber-600">含完課+${coach.tempTierBonus.toLocaleString()}</div>}
+                </td>
                 <td className="p-6 text-right text-fuchsia-500 font-mono">{coach.eventSupportPay > 0 ? `$${coach.eventSupportPay.toLocaleString()}` : '-'}</td>
                 <td className="p-6 text-right bg-slate-100/50 font-mono text-sm">${coach.grossPay.toLocaleString()}</td>
                 <td className="p-6 text-right font-mono text-rose-500">{coach.isCompany ? `+${coach.invoiceVat.toLocaleString()}` : (coach.tax > 0 ? `-${coach.tax.toLocaleString()}` : '-')}</td>
@@ -4522,7 +4667,11 @@ const App = () => {
                             <td className="p-6 text-right bg-emerald-50/80 text-emerald-600 font-mono text-lg">${coach.netPay.toLocaleString()}</td>
                             <td className="p-6 text-right border-l border-slate-100 font-mono text-slate-400">{coach.laborInsCorp + coach.healthInsCorp + coach.pensionCorp}</td>
                             <td className="p-6 text-center">
-                              <button onClick={() => setEditingSalaryAdj({ coachId: coach.id, coachName: coach.name, month: filterEndDate ? filterEndDate.slice(0,7) : getLocalMonthString(), prof: coach.professionalAllowance, proj: coach.projectBonus, mgr: coach.managerAllowance, other: coach.otherAllowance, supp: coach.suppHealth, ded: coach.otherDed })} className="px-3 py-1.5 bg-amber-100 text-amber-700 hover:bg-amber-200 rounded-xl text-xs font-black transition shadow-sm inline-flex items-center gap-1">
+                              <button onClick={() => {
+                                const mStr = filterEndDate ? filterEndDate.slice(0,7) : getLocalMonthString();
+                                const mAdj = monthlyAdjustments.find(a => a.id === `${coach.id}_${mStr}`) || {};
+                                setEditingSalaryAdj({ coachId: coach.id, coachName: coach.name, coachType: coach.type, month: mStr, prof: coach.professionalAllowance, proj: coach.projectBonus, mgr: coach.managerAllowance, other: coach.otherAllowance, supp: coach.suppHealth, ded: coach.otherDed, tempQualityPass: mAdj.tempQualityPass !== false });
+                              }} className="px-3 py-1.5 bg-amber-100 text-amber-700 hover:bg-amber-200 rounded-xl text-xs font-black transition shadow-sm inline-flex items-center gap-1">
                                 <Settings2 size={14}/> 薪資條項目
                               </button>
                             </td>
@@ -4654,156 +4803,6 @@ const App = () => {
                          </div>
                       ))}
                    </div>
-                </div>
-              </div>
-            )}
-
-            {activeFinanceTab === 'expenses_analysis' && (
-              <div className="space-y-8 animate-in fade-in font-black">
-                {/* 區間請款關鍵指標 */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
-                  <div className="bg-white p-8 rounded-[2.5rem] shadow-sm border border-slate-200">
-                    <div className="text-[10px] text-slate-400 uppercase tracking-widest mb-2">區間已核准請款總額</div>
-                    <div className="text-3xl font-mono text-slate-800">${analyzedData.approvedExpensesTotal.toLocaleString()}</div>
-                    <div className="text-[10px] text-slate-400 mt-2">共 {analyzedData.approvedExpensesList.length} 筆已撥款</div>
-                  </div>
-                  <div className="bg-indigo-50 p-8 rounded-[2.5rem] shadow-sm border border-indigo-100">
-                    <div className="text-[10px] text-indigo-600 uppercase tracking-widest mb-2">區間進修補助支出</div>
-                    <div className="text-3xl font-mono text-indigo-700">${analyzedData.approvedEduExpensesTotal.toLocaleString()}</div>
-                    <div className="text-[10px] text-indigo-500 mt-2">
-                      佔請款總額 {analyzedData.approvedExpensesTotal > 0 ? Math.round((analyzedData.approvedEduExpensesTotal / analyzedData.approvedExpensesTotal) * 100) : 0}%
-                    </div>
-                  </div>
-                  <div className="bg-emerald-50 p-8 rounded-[2.5rem] shadow-sm border border-emerald-100">
-                    <div className="text-[10px] text-emerald-600 uppercase tracking-widest mb-2">區間店務 / 其他請款</div>
-                    <div className="text-3xl font-mono text-emerald-700">${(analyzedData.approvedExpensesTotal - analyzedData.approvedEduExpensesTotal).toLocaleString()}</div>
-                    <div className="text-[10px] text-emerald-500 mt-2">不含進修補助之營運雜支</div>
-                  </div>
-                  <div className="bg-amber-50 p-8 rounded-[2.5rem] shadow-sm border border-amber-200">
-                    <div className="text-[10px] text-amber-700 uppercase tracking-widest mb-2">區間待審核請款</div>
-                    <div className="text-3xl font-mono text-amber-700">${analyzedData.pendingExpensesTotal.toLocaleString()}</div>
-                    <div className="text-[10px] text-amber-600 mt-2">共 {analyzedData.pendingExpensesCount} 筆待簽核</div>
-                  </div>
-                </div>
-
-                {/* 分類花費佔比 + 正職年度進修額度總覽 */}
-                <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
-                  <div className="bg-white p-10 rounded-[3rem] shadow-sm border border-slate-200">
-                    <h3 className="text-xl mb-8 flex items-center text-slate-800 tracking-tighter">
-                      <BarChart3 size={24} className="mr-3 text-indigo-600"/> 各請款項目分類花費分析
-                    </h3>
-                    <div className="space-y-6">
-                      {analyzedData.expenseByCategory.map(item => {
-                        const pct = analyzedData.approvedExpensesTotal > 0 ? Math.round((item.amount / analyzedData.approvedExpensesTotal) * 100) : 0;
-                        const catMeta = EXPENSE_CATEGORIES.find(c => c.id === item.category);
-                        return (
-                          <div key={item.category}>
-                            <div className="flex justify-between items-center text-sm mb-2">
-                              <span className="text-slate-700 flex items-center gap-2">
-                                <span className={`text-[10px] px-2 py-0.5 rounded-lg border ${catMeta ? catMeta.color : 'bg-slate-100 text-slate-600 border-slate-200'}`}>{item.category}</span>
-                                <span className="text-xs text-slate-400">({item.count} 筆)</span>
-                              </span>
-                              <span className="font-mono text-slate-800 text-base">${item.amount.toLocaleString()} <span className="text-xs text-slate-400">({pct}%)</span></span>
-                            </div>
-                            <div className="w-full bg-slate-100 rounded-full h-3 overflow-hidden">
-                              <div className={`${catMeta ? catMeta.barColor : 'bg-slate-500'} h-full rounded-full transition-all`} style={{ width: `${pct}%` }}></div>
-                            </div>
-                          </div>
-                        );
-                      })}
-                      {analyzedData.expenseByCategory.length === 0 && (
-                        <p className="text-slate-400 text-sm text-center py-8 italic">此日期區間內尚無已核准的請款紀錄。</p>
-                      )}
-                    </div>
-                  </div>
-
-                  {/* 正職員工年度進修補助使用狀況 */}
-                  <div className="bg-white p-10 rounded-[3rem] shadow-sm border border-slate-200">
-                    <div className="flex justify-between items-center mb-8">
-                      <h3 className="text-xl flex items-center text-slate-800 tracking-tighter">
-                        <Sparkles size={24} className="mr-3 text-violet-600"/> 正職年度進修補助使用率
-                      </h3>
-                      <span className="text-xs bg-violet-50 text-violet-700 border border-violet-200 px-3 py-1 rounded-xl font-mono">
-                        {(filterEndDate || getLocalDateString()).slice(0, 4)} 年度
-                      </span>
-                    </div>
-                    <div className="space-y-4 max-h-[360px] overflow-y-auto pr-2">
-                      {employees.filter(e => isFormalEmployeeType(e.type)).map(emp => {
-                        const status = getEmployeeEduSubsidyStatus(emp.id, filterEndDate || getLocalDateString());
-                        const usedPct = status.annualLimit > 0 ? Math.min(100, Math.round((status.usedAmount / status.annualLimit) * 100)) : 0;
-                        return (
-                          <div key={emp.id} className="p-4 bg-slate-50 rounded-2xl border border-slate-100">
-                            <div className="flex justify-between items-center mb-2">
-                              <div className="flex items-center gap-2">
-                                <span className="text-slate-800 text-sm">{emp.name}</span>
-                                <span className="text-[10px] bg-amber-100 text-amber-700 px-2 py-0.5 rounded">{status.typeLabel}</span>
-                              </div>
-                              <div className="text-xs font-mono text-slate-600">
-                                已申請 <span className="text-indigo-600 font-black">${status.usedAmount.toLocaleString()}</span> / ${status.annualLimit.toLocaleString()}
-                              </div>
-                            </div>
-                            <div className="w-full bg-slate-200 rounded-full h-2 overflow-hidden mb-1.5">
-                              <div className="bg-indigo-500 h-full rounded-full transition-all" style={{ width: `${usedPct}%` }}></div>
-                            </div>
-                            <div className="flex justify-between text-[10px] text-slate-400 font-mono">
-                              <span>使用率 {usedPct}% {status.pendingAmount > 0 ? `(含審核中 $${status.pendingAmount.toLocaleString()})` : ''}</span>
-                              <span className="text-emerald-600">剩餘 ${status.remainingAmount.toLocaleString()}</span>
-                            </div>
-                          </div>
-                        );
-                      })}
-                      {employees.filter(e => isFormalEmployeeType(e.type)).length === 0 && (
-                        <p className="text-slate-400 text-sm text-center py-8 italic">目前尚無正職員工資料。</p>
-                      )}
-                    </div>
-                  </div>
-                </div>
-
-                {/* 區間已核准請款明細表 */}
-                <div className="bg-white rounded-[3rem] shadow-xl border border-slate-200 overflow-hidden">
-                  <div className="p-8 border-b border-slate-100 flex justify-between items-center">
-                    <h3 className="text-xl text-slate-800 flex items-center gap-3 tracking-tighter">
-                      <Receipt size={22} className="text-amber-600"/> 區間已核准請款明細
-                    </h3>
-                    <span className="text-xs text-slate-400 font-mono">共 {analyzedData.approvedExpensesList.length} 筆</span>
-                  </div>
-                  <div className="overflow-x-auto">
-                    <table className="w-full text-left whitespace-nowrap text-xs">
-                      <thead className="bg-slate-50 text-[10px] text-slate-400 uppercase tracking-widest border-b border-slate-100">
-                        <tr>
-                          <th className="p-5">消費日期</th>
-                          <th className="p-5">申請人</th>
-                          <th className="p-5">請款分類</th>
-                          <th className="p-5">詳細說明</th>
-                          <th className="p-5">憑證種類</th>
-                          <th className="p-5 text-right">核准金額</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-slate-100 text-slate-700">
-                        {[...analyzedData.approvedExpensesList].sort((a, b) => (b.date || '').localeCompare(a.date || '')).map(exp => {
-                          const emp = employees.find(e => e.id === exp.employeeId);
-                          const catMeta = EXPENSE_CATEGORIES.find(c => c.id === exp.category);
-                          return (
-                            <tr key={exp.id} className="hover:bg-slate-50 transition-colors">
-                              <td className="p-5 font-mono text-slate-500">{exp.date}</td>
-                              <td className="p-5 text-slate-800">{emp?.name || '未知'}</td>
-                              <td className="p-5">
-                                <span className={`text-[10px] px-2.5 py-1 rounded-lg border ${catMeta ? catMeta.color : 'bg-slate-100 text-slate-600 border-slate-200'}`}>
-                                  {exp.category || '其他雜支'}
-                                </span>
-                              </td>
-                              <td className="p-5 font-sans text-slate-600 max-w-xs truncate" title={exp.item}>{exp.item}</td>
-                              <td className="p-5 text-sky-600">{exp.invoiceType || '-'}</td>
-                              <td className="p-5 text-right font-mono text-base text-indigo-600">${Number(exp.amount || 0).toLocaleString()}</td>
-                            </tr>
-                          );
-                        })}
-                        {analyzedData.approvedExpensesList.length === 0 && (
-                          <tr><td colSpan="6" className="p-10 text-center text-slate-400 italic">此區間無已核准之請款明細。</td></tr>
-                        )}
-                      </tbody>
-                    </table>
-                  </div>
                 </div>
               </div>
             )}
@@ -4972,11 +4971,10 @@ const App = () => {
                              </div>
                            </div>
                        ) : (
-                           <select className="w-full bg-slate-50 border border-slate-200 rounded-xl p-3 font-black text-indigo-600" value={editingLog.classDuration || '90min'} onChange={(e) => setEditingLog({...editingLog, classDuration: e.target.value, classFee: e.target.value === '2p_120min' ? 4000 : e.target.value === '150min' ? 4300 : e.target.value === '120min' ? 3400 : (e.target.value === '60min' || e.target.value === 'overtime60min') ? 1800 : e.target.value === 'overtime30min' ? 900 : 2500})}>
+                           <select className="w-full bg-slate-50 border border-slate-200 rounded-xl p-3 font-black text-indigo-600" value={editingLog.classDuration || '90min'} onChange={(e) => setEditingLog({...editingLog, classDuration: e.target.value, classFee: e.target.value === '150min' ? 4300 : e.target.value === '120min' ? 3400 : (e.target.value === '60min' || e.target.value === 'overtime60min') ? 1800 : e.target.value === 'overtime30min' ? 900 : 2500})}>
                               <option value="90min">90 min 課程</option>
                               <option value="60min">60 min 課程</option>
                               <option value="120min">120 min 課程</option>
-                              <option value="2p_120min">2人 120 min 課程 ($4000)</option>
                               <option value="150min">150 min 課程</option>
                               {editingLog.classDuration === 'overtime30min' && <option value="overtime30min">加時 30 min (歷史)</option>}
                               {editingLog.classDuration === 'overtime60min' && <option value="overtime60min">加時 60 min (歷史)</option>}
@@ -5140,6 +5138,18 @@ const App = () => {
                 {editingEmployee.type === 'project' && (
                    <input type="text" placeholder="請輸入專案工作職稱" className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-sm font-black outline-none shadow-sm" value={editingEmployee.projectTitle || ''} onChange={(e) => setEditingEmployee({...editingEmployee, projectTitle: e.target.value})} />
                 )}
+
+                <div className="p-4 bg-slate-50 rounded-2xl border border-slate-200 space-y-3">
+                  <div className="space-y-1">
+                    <p className="text-[10px] text-slate-500 pl-1 uppercase font-black flex items-center gap-1"><KeyRound size={12}/> 夥伴登入密碼（管理端可直接檢視或重設）</p>
+                    <input type="text" placeholder="留空表示尚未設定密碼" className="w-full bg-white border border-slate-200 rounded-xl px-4 py-3 text-sm font-mono font-black outline-none text-emerald-700" value={editingEmployee.loginPassword || ''} onChange={(e) => setEditingEmployee({...editingEmployee, loginPassword: e.target.value})} />
+                  </div>
+                  <label className="flex items-center gap-2 cursor-pointer pt-1">
+                    <input type="checkbox" className="w-5 h-5 rounded border-slate-300 text-rose-600" checked={Boolean(editingEmployee.isResigned)} onChange={(e) => setEditingEmployee({...editingEmployee, isResigned: e.target.checked})} />
+                    <span className="text-sm text-rose-600 font-black">設為已離職（隱藏顯示且禁止登入，保留歷史資料）</span>
+                  </label>
+                </div>
+
                 <label className="flex items-center gap-2 mt-4 cursor-pointer">
                   <input type="checkbox" className="w-5 h-5 rounded border-slate-300 text-indigo-600" checked={editingEmployee.isBossNoPay === true || (editingEmployee.isBossNoPay === undefined && editingEmployee.name === '顏秀如')} onChange={(e) => setEditingEmployee({...editingEmployee, isBossNoPay: e.target.checked})} />
                   <span className="text-sm text-slate-600 font-black">設為負責人 (免固定底薪，但保留抽成/獎金/勞健保等正常計算)</span>
@@ -5150,61 +5160,225 @@ const App = () => {
           </div>
         )}
 
-        {editingLeave && (
+        {showChangePasswordModal && userRole === 'coach' && (
+          <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-[120] flex items-center justify-center p-4 font-black">
+            <div className="bg-white rounded-[3rem] w-full max-w-md shadow-2xl p-10 relative border border-slate-200 font-sans">
+              <button onClick={() => setShowChangePasswordModal(false)} className="absolute top-8 right-8 text-slate-300 hover:text-slate-900 transition-all font-black"><X size={28} /></button>
+              <h3 className="text-2xl font-black mb-6 flex items-center gap-3 text-sky-600"><Lock size={26} /> 修改登入密碼</h3>
+              {newPasswordForm.error && (
+                <div className="mb-4 p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-600 text-xs flex items-center gap-2">
+                  <AlertTriangle size={14} className="shrink-0" />
+                  <span>{newPasswordForm.error}</span>
+                </div>
+              )}
+              <form onSubmit={handleChangeCoachPassword} className="space-y-4">
+                {Boolean(employees.find(e => e.id === loggedInCoachId)?.loginPassword?.trim()) && !isBossImpersonating && (
+                  <div className="space-y-1">
+                    <label className="text-[10px] text-slate-400 uppercase">目前密碼</label>
+                    <input type="password" required className="w-full bg-slate-50 border border-slate-200 rounded-2xl p-3.5 text-sm font-mono font-black outline-none focus:border-sky-400" value={newPasswordForm.current} onChange={e => setNewPasswordForm(prev => ({ ...prev, current: e.target.value, error: '' }))} />
+                  </div>
+                )}
+                <div className="space-y-1">
+                  <label className="text-[10px] text-slate-400 uppercase">新密碼（至少 4 碼）</label>
+                  <input type="password" required className="w-full bg-slate-50 border border-slate-200 rounded-2xl p-3.5 text-sm font-mono font-black outline-none focus:border-sky-400" value={newPasswordForm.next} onChange={e => setNewPasswordForm(prev => ({ ...prev, next: e.target.value, error: '' }))} />
+                </div>
+                <div className="space-y-1">
+                  <label className="text-[10px] text-slate-400 uppercase">確認新密碼</label>
+                  <input type="password" required className="w-full bg-slate-50 border border-slate-200 rounded-2xl p-3.5 text-sm font-mono font-black outline-none focus:border-sky-400" value={newPasswordForm.confirm} onChange={e => setNewPasswordForm(prev => ({ ...prev, confirm: e.target.value, error: '' }))} />
+                </div>
+                <button type="submit" className="w-full bg-sky-600 text-white py-4 rounded-2xl font-black text-lg shadow-lg hover:bg-sky-700 active:scale-95 transition">儲存新密碼</button>
+              </form>
+            </div>
+          </div>
+        )}
+
+        {editingSalaryAdj && (
+          <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-[110] flex items-center justify-center p-4 font-black">
+            <div className="bg-white rounded-[3.5rem] w-full max-w-xl shadow-2xl p-10 relative border border-slate-200 font-sans">
+              <button onClick={() => setEditingSalaryAdj(null)} className="absolute top-8 right-8 text-slate-300 hover:text-slate-900 transition-all font-black"><X size={32} /></button>
+              <h3 className="text-2xl font-black mb-8 flex items-center gap-3 text-amber-600 uppercase tracking-widest"><DollarSign size={28} /> {editingSalaryAdj.coachName} - {editingSalaryAdj.month} 薪資加減項</h3>
+              <form onSubmit={async (e) => {
+                  e.preventDefault();
+                  triggerSync(async () => {
+                     const docId = `${editingSalaryAdj.coachId}_${editingSalaryAdj.month}`;
+                     await setDoc(doc(db, 'artifacts', appId, 'public', 'data', 'salary_adjustments', docId), {
+                        employeeId: editingSalaryAdj.coachId,
+                        month: editingSalaryAdj.month,
+                        professionalAllowance: Number(editingSalaryAdj.prof) || 0,
+                        projectBonus: Number(editingSalaryAdj.proj) || 0,
+                        managerAllowance: Number(editingSalaryAdj.mgr) || 0,
+                        otherAllowance: Number(editingSalaryAdj.other) || 0,
+                        supplementaryHealthIns: Number(editingSalaryAdj.supp) || 0,
+                        otherDeduction: Number(editingSalaryAdj.ded) || 0,
+                        tempQualityPass: editingSalaryAdj.tempQualityPass !== false,
+                        updatedAt: new Date().toISOString()
+                     });
+                     setEditingSalaryAdj(null);
+                  });
+              }} className="space-y-6">
+                {isTempCoach(editingSalaryAdj.coachType) && (
+                  <div className="p-4 bg-amber-50 border border-amber-200 rounded-2xl space-y-2">
+                    <label className="flex items-center gap-3 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        className="w-5 h-5 rounded border-amber-300 text-amber-600"
+                        checked={editingSalaryAdj.tempQualityPass !== false}
+                        onChange={e => setEditingSalaryAdj({...editingSalaryAdj, tempQualityPass: e.target.checked})}
+                      />
+                      <span className="text-sm font-black text-amber-800">符合承攬階梯獎金「基本品質門檻」</span>
+                    </label>
+                    <p className="text-[11px] text-amber-700/80 pl-8 font-sans">須符合：當月無客訴、課程紀錄準時填寫、無臨時無故請假，方可啟動滿 10/20/30 堂階梯加碼。</p>
+                  </div>
+                )}
+                <div className="grid grid-cols-2 gap-4">
+                  <div className="space-y-1 bg-indigo-50 p-3 rounded-xl border border-indigo-100">
+                    <p className="text-[10px] text-indigo-500 uppercase">專業加給 (+)</p>
+                    <input type="number" className="w-full bg-white border border-indigo-200 rounded-lg p-2 font-black outline-none text-indigo-700" value={editingSalaryAdj.prof} onChange={e => setEditingSalaryAdj({...editingSalaryAdj, prof: e.target.value})} />
+                  </div>
+                  <div className="space-y-1 bg-indigo-50 p-3 rounded-xl border border-indigo-100">
+                    <p className="text-[10px] text-indigo-500 uppercase">專案獎金 (+)</p>
+                    <input type="number" className="w-full bg-white border border-indigo-200 rounded-lg p-2 font-black outline-none text-indigo-700" value={editingSalaryAdj.proj} onChange={e => setEditingSalaryAdj({...editingSalaryAdj, proj: e.target.value})} />
+                  </div>
+                  <div className="space-y-1 bg-indigo-50 p-3 rounded-xl border border-indigo-100">
+                    <p className="text-[10px] text-indigo-500 uppercase">主管加給 (+)</p>
+                    <input type="number" className="w-full bg-white border border-indigo-200 rounded-lg p-2 font-black outline-none text-indigo-700" value={editingSalaryAdj.mgr} onChange={e => setEditingSalaryAdj({...editingSalaryAdj, mgr: e.target.value})} />
+                  </div>
+                  <div className="space-y-1 bg-indigo-50 p-3 rounded-xl border border-indigo-100">
+                    <p className="text-[10px] text-indigo-500 uppercase">其他津貼 (+)</p>
+                    <input type="number" className="w-full bg-white border border-indigo-200 rounded-lg p-2 font-black outline-none text-indigo-700" value={editingSalaryAdj.other} onChange={e => setEditingSalaryAdj({...editingSalaryAdj, other: e.target.value})} />
+                  </div>
+                </div>
+                <div className="grid grid-cols-2 gap-4 border-t border-slate-100 pt-4">
+                  <div className="space-y-1 bg-rose-50 p-3 rounded-xl border border-rose-100">
+                    <p className="text-[10px] text-rose-500 uppercase">健保補充保費 (-)</p>
+                    <input type="number" className="w-full bg-white border border-rose-200 rounded-lg p-2 font-black outline-none text-rose-700" value={editingSalaryAdj.supp} onChange={e => setEditingSalaryAdj({...editingSalaryAdj, supp: e.target.value})} />
+                  </div>
+                  <div className="space-y-1 bg-rose-50 p-3 rounded-xl border border-rose-100">
+                    <p className="text-[10px] text-rose-500 uppercase">其他保費/扣款 (-)</p>
+                    <input type="number" className="w-full bg-white border border-rose-200 rounded-lg p-2 font-black outline-none text-rose-700" value={editingSalaryAdj.ded} onChange={e => setEditingSalaryAdj({...editingSalaryAdj, ded: e.target.value})} />
+                  </div>
+                </div>
+                <button type="submit" className="w-full bg-amber-600 text-white py-4 rounded-2xl font-black text-xl shadow-xl active:scale-95 transition">確認儲存</button>
+              </form>
+            </div>
+          </div>
+        )}
+
+        {editingTask && (
           <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-[110] flex items-center justify-center p-4 font-black">
             <div className="bg-white rounded-[3.5rem] w-full max-w-xl max-h-[90vh] overflow-y-auto shadow-2xl p-10 relative border border-slate-200 font-sans">
-              <button onClick={() => setEditingLeave(null)} className="absolute top-8 right-8 text-slate-300 hover:text-slate-900 transition-all font-black"><X size={32} /></button>
-              <h3 className="text-2xl md:text-3xl font-black mb-3 flex items-center gap-3 text-amber-600 uppercase tracking-widest">
-                <CalendarOff size={30} /> 修改假單 / 轉換假別
-              </h3>
-              <p className="text-xs text-slate-400 mb-8">
-                員工：<span className="text-slate-700">{editingLeave.employeeName}</span>（儲存後將即時重算月結薪資扣款、特休與補休額度）
-              </p>
-              <form onSubmit={handleUpdateLeave} className="space-y-5">
+              <button onClick={() => setEditingTask(null)} className="absolute top-8 right-8 text-slate-300 hover:text-slate-900 transition-all font-black"><X size={32} /></button>
+              <h3 className="text-3xl font-black mb-10 flex items-center gap-4 text-indigo-600 uppercase tracking-widest"><Edit2 size={32} /> 修改交辦事項</h3>
+              <form onSubmit={handleUpdateTask} className="space-y-6">
+                <div className="space-y-1">
+                  <label className="text-[10px] text-slate-400 uppercase">指定接收人 (Assignee)</label>
+                  <select required className="w-full bg-slate-50 border border-slate-200 rounded-2xl p-3 text-sm font-black outline-none focus:border-indigo-400" value={editingTask.assigneeId} onChange={e => setEditingTask({...editingTask, assigneeId: e.target.value})}>
+                    <option value="">-- 請選擇人員 --</option>
+                    {userRole !== 'boss' && <option value="boss">👑 老闆 / 營運主管</option>}
+                    {employees.filter(e => e.id !== (userRole === 'coach' ? loggedInCoachId : '')).map(e => <option key={e.id} value={e.id}>👤 {e.name}</option>)}
+                  </select>
+                </div>
+                <div className="space-y-1">
+                  <label className="text-[10px] text-slate-400 uppercase">任務標題 / 主旨</label>
+                  <input type="text" required placeholder="例如：確認下月排班、器材報修..." className="w-full bg-slate-50 border border-slate-200 rounded-2xl p-3 text-sm font-black outline-none focus:border-indigo-400" value={editingTask.title} onChange={e => setEditingTask({...editingTask, title: e.target.value})} />
+                </div>
+                <div className="space-y-1">
+                  <label className="text-[10px] text-slate-400 uppercase">詳細說明 (選填)</label>
+                  <textarea placeholder="填寫更多任務細節..." rows={4} className="w-full bg-slate-50 border border-slate-200 rounded-2xl p-3 text-sm font-black outline-none focus:border-indigo-400 resize-none" value={editingTask.description} onChange={e => setEditingTask({...editingTask, description: e.target.value})} />
+                </div>
+                <div className="space-y-1">
+                  <label className="text-[10px] text-slate-400 uppercase">期望完成日 (Due Date)</label>
+                  <input type="date" required className="w-full bg-slate-50 border border-slate-200 rounded-2xl p-3 text-sm font-black outline-none focus:border-indigo-400 font-mono" value={editingTask.dueDate} onChange={e => setEditingTask({...editingTask, dueDate: e.target.value})} />
+                </div>
+                <button type="submit" className="w-full bg-indigo-600 text-white py-4 rounded-3xl font-black shadow-lg hover:bg-indigo-700 transition active:scale-95 flex items-center justify-center gap-2">儲存修改</button>
+              </form>
+            </div>
+          </div>
+        )}
+
+        {editingRecord && (
+          <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-[110] flex items-center justify-center p-4 font-black">
+            <div className="bg-white rounded-[3.5rem] w-full max-w-xl max-h-[90vh] overflow-y-auto shadow-2xl p-10 relative border border-slate-200 font-sans">
+              <button onClick={() => setEditingRecord(null)} className="absolute top-8 right-8 text-slate-300 hover:text-slate-900 transition-all font-black"><X size={32} /></button>
+              <h3 className="text-3xl font-black mb-10 flex items-center gap-4 text-indigo-600 uppercase tracking-widest"><Timer size={32} /> {editingRecord.isNew ? '補增打卡紀錄' : '修改打卡紀錄'}</h3>
+              <form onSubmit={async (e) => {
+                  e.preventDefault();
+                  const inTime = editingRecord.clockInTime;
+                  const outTime = editingRecord.clockOutTime;
+                  let workMinutes = 0;
+                  if (inTime && outTime) {
+                      const [inH, inM] = inTime.split(':').map(Number);
+                      const [outH, outM] = outTime.split(':').map(Number);
+                      workMinutes = (outH * 60 + outM) - (inH * 60 + inM);
+                      if (workMinutes < 0) workMinutes += 24 * 60;
+                  }
+                  triggerSync(async () => {
+                      if (editingRecord.isNew) {
+                          if (!editingRecord.employeeId) { alert("請選擇員工"); return; }
+                          await addDoc(collection(db, 'artifacts', appId, 'public', 'data', 'attendance'), {
+                              employeeId: editingRecord.employeeId,
+                              date: editingRecord.date,
+                              clockInTime: inTime,
+                              clockOutTime: outTime || null,
+                              workMinutes: outTime ? workMinutes : 0,
+                              type: 'normal',
+                              status: 'approved',
+                              createdAt: new Date().toISOString(),
+                              updatedAt: new Date().toISOString()
+                          });
+                      } else {
+                          await updateDoc(doc(db, 'artifacts', appId, 'public', 'data', 'attendance', editingRecord.id), {
+                              date: editingRecord.date,
+                              clockInTime: inTime,
+                              clockOutTime: outTime || null,
+                              workMinutes: outTime ? workMinutes : 0,
+                              updatedAt: new Date().toISOString()
+                          });
+                      }
+                      setEditingRecord(null);
+                  });
+              }} className="space-y-6">
+                
+                {editingRecord.isNew && (
+                  <div className="space-y-1">
+                    <label className="text-[10px] text-slate-400 uppercase">員工</label>
+                    <select required className="w-full bg-slate-50 border border-slate-200 rounded-2xl p-3 text-sm font-black outline-none focus:border-indigo-400" value={editingRecord.employeeId} onChange={e => setEditingRecord({...editingRecord, employeeId: e.target.value})}>
+                      <option value="">-- 請選擇人員 --</option>
+                      {employees.map(e => <option key={e.id} value={e.id}>{e.name}</option>)}
+                    </select>
+                  </div>
+                )}
+                
+                <div className="space-y-1">
+                  <label className="text-[10px] text-slate-400 uppercase">日期</label>
+                  <input type="date" required className="w-full bg-slate-50 border border-slate-200 rounded-2xl p-3 text-sm font-black outline-none focus:border-indigo-400 font-mono" value={editingRecord.date} onChange={e => setEditingRecord({...editingRecord, date: e.target.value})} />
+                </div>
+                
                 <div className="grid grid-cols-2 gap-4">
                   <div className="space-y-1">
-                    <label className="text-[10px] text-slate-400 uppercase">請假日期</label>
-                    <input type="date" required className="w-full bg-slate-50 border border-slate-200 rounded-2xl p-3 text-sm font-black outline-none focus:border-amber-400 font-mono" value={editingLeave.date || ''} onChange={e => setEditingLeave({ ...editingLeave, date: e.target.value })} />
+                    <label className="text-[10px] text-slate-400 uppercase">上班時間</label>
+                    <input type="time" required className="w-full bg-slate-50 border border-slate-200 rounded-2xl p-3 text-sm font-black outline-none focus:border-indigo-400 font-mono" value={editingRecord.clockInTime} onChange={e => setEditingRecord({...editingRecord, clockInTime: e.target.value})} />
                   </div>
                   <div className="space-y-1">
-                    <label className="text-[10px] text-slate-400 uppercase">請假時數</label>
-                    <input type="number" required min="0.5" step="0.5" className="w-full bg-slate-50 border border-slate-200 rounded-2xl p-3 text-sm font-black outline-none focus:border-amber-400 text-indigo-600 font-mono" value={editingLeave.hours} onChange={e => setEditingLeave({ ...editingLeave, hours: e.target.value })} />
+                    <label className="text-[10px] text-slate-400 uppercase">下班時間 (未下班留空)</label>
+                    <input type="time" className="w-full bg-slate-50 border border-slate-200 rounded-2xl p-3 text-sm font-black outline-none focus:border-indigo-400 font-mono" value={editingRecord.clockOutTime || ''} onChange={e => setEditingRecord({...editingRecord, clockOutTime: e.target.value})} />
                   </div>
                 </div>
-
-                <div className="space-y-1">
-                  <label className="text-[10px] text-slate-400 uppercase">轉換假別</label>
-                  <select required className="w-full bg-amber-50/50 border border-amber-200 rounded-2xl p-3.5 text-sm font-black outline-none focus:border-amber-500 text-slate-800" value={editingLeave.type} onChange={e => setEditingLeave({ ...editingLeave, type: e.target.value })}>
-                    {Object.entries(LEAVE_TYPES).map(([k, v]) => (
-                      <option key={k} value={k}>{v.label}</option>
-                    ))}
-                  </select>
-                  <p className="text-[11px] text-amber-700 bg-amber-50 px-3 py-2 rounded-xl border border-amber-100 mt-2">
-                    扣薪規則：{LEAVE_TYPES[editingLeave.type]?.rate === 0 ? '全薪（不扣薪）' : LEAVE_TYPES[editingLeave.type]?.rate === 0.5 ? '半薪（依時薪扣除 50%）' : '不給薪（依時薪扣除 100%）'}
-                  </p>
-                </div>
-
-                <div className="space-y-1">
-                  <label className="text-[10px] text-slate-400 uppercase">簽核狀態</label>
-                  <select required className="w-full bg-slate-50 border border-slate-200 rounded-2xl p-3 text-sm font-black outline-none focus:border-amber-400" value={editingLeave.status || 'approved'} onChange={e => setEditingLeave({ ...editingLeave, status: e.target.value })}>
-                    <option value="approved">已核准 (連動薪資與假勤額度)</option>
-                    <option value="pending">退回審核中 (暫不計入扣薪)</option>
-                    <option value="rejected">已退回 / 作廢 (不計入扣薪)</option>
-                  </select>
-                </div>
-
-                <div className="space-y-1">
-                  <label className="text-[10px] text-slate-400 uppercase">事由 / 異動備註</label>
-                  <input type="text" placeholder="可加註變更原因（例如：事假改特休）..." className="w-full bg-slate-50 border border-slate-200 rounded-2xl p-3 text-sm font-black outline-none focus:border-amber-400" value={editingLeave.reason || ''} onChange={e => setEditingLeave({ ...editingLeave, reason: e.target.value })} />
-                </div>
-
-                <div className="flex gap-3 pt-4 border-t border-slate-100">
-                  <button type="submit" className="flex-1 bg-amber-600 text-white py-4 rounded-3xl font-black text-base shadow-lg hover:bg-amber-700 transition active:scale-95 flex items-center justify-center gap-2">
-                    <Save size={18} /> 儲存變更並重算薪資
-                  </button>
-                  <button type="button" onClick={() => handleDeleteLeave(editingLeave)} className="bg-rose-50 text-rose-600 px-5 py-4 rounded-3xl font-black hover:bg-rose-100 transition active:scale-95 border border-rose-200" title="刪除此筆假單">
-                    <Trash2 size={20} />
-                  </button>
+                
+                <div className="flex gap-4 pt-4 border-t border-slate-100">
+                  <button type="submit" className="flex-1 bg-indigo-600 text-white py-4 rounded-3xl font-black shadow-lg hover:bg-indigo-700 transition active:scale-95 flex items-center justify-center gap-2">儲存紀錄</button>
+                  {!editingRecord.isNew && (
+                      <button type="button" onClick={() => {
+                          setConfirmModal({
+                              isOpen: true, type: 'danger', title: '刪除打卡紀錄', message: '確定要刪除這筆打卡紀錄嗎？(無法復原)', action: async () => {
+                                  triggerSync(async () => {
+                                      await deleteDoc(doc(db, 'artifacts', appId, 'public', 'data', 'attendance', editingRecord.id));
+                                      setEditingRecord(null);
+                                  });
+                              }
+                          });
+                      }} className="bg-rose-50 text-rose-600 px-6 py-4 rounded-3xl font-black hover:bg-rose-100 transition active:scale-95 border border-rose-200"><Trash2 size={20} /></button>
+                  )}
                 </div>
               </form>
             </div>
@@ -5264,7 +5438,6 @@ const App = () => {
                               {row.specialEventType ? row.specialEventType :
                                row.classDuration === 'athlete_buy' ? '運動員儲值' :
                                row.classDuration?.startsWith('athlete_') ? `運動員專案 (${row.classDuration.split('_')[1]})` :
-                               row.classDuration === '2p_120min' ? '2人 120 min 課程' :
                                row.classDuration === 'overtime30min' ? '加時 30 min (歷史)' :
                                row.classDuration === 'overtime60min' ? '加時 60 min (歷史)' :
                                `一般課程 (${row.classDuration})`}
@@ -5348,6 +5521,16 @@ const App = () => {
                           </div>
                         ) : null;
                     })()}
+                    {isTempCoach(selectedCoachForDetails?.type) && (
+                      <div className="flex flex-col border-l border-slate-200 pl-8">
+                        <span className="text-[10px] text-amber-600 uppercase tracking-widest mb-1 flex items-center gap-1"><Award size={12}/> 承攬階梯完課獎金</span>
+                        <span className={`text-xs font-black ${detailSettlement?.tempQualityPass ? 'text-emerald-600' : 'text-rose-500'}`}>
+                          {detailSettlement?.tempTierBonusPotential > 0
+                            ? (detailSettlement?.tempQualityPass ? `達標 +$${detailSettlement.tempTierBonus.toLocaleString()}` : `未過品質門檻 (停發 $${detailSettlement.tempTierBonusPotential.toLocaleString()})`)
+                            : '未滿 10 堂'}
+                        </span>
+                      </div>
+                    )}
                   </div>
                   <div className="flex flex-col items-end">
                     <span className="text-[10px] text-emerald-600/70 uppercase tracking-widest mb-1">估計實領總計</span>
@@ -5363,7 +5546,8 @@ const App = () => {
             const origBase = detailSettlement.originalBaseSalary || 0;
             
             // 精準回推各項收入
-            const classIncome = detailSettlement.grossSalary - detailSettlement.baseSalary - detailSettlement.totalBonus - detailSettlement.totalEventSupport - detailSettlement.totalTransportFee - detailSettlement.professionalAllowance - detailSettlement.projectBonus - detailSettlement.managerAllowance - detailSettlement.otherAllowance;
+            const tempTierBonus = detailSettlement.tempTierBonus || 0;
+            const classIncome = detailSettlement.grossSalary - detailSettlement.baseSalary - detailSettlement.totalBonus - detailSettlement.totalEventSupport - detailSettlement.totalTransportFee - detailSettlement.professionalAllowance - detailSettlement.projectBonus - detailSettlement.managerAllowance - detailSettlement.otherAllowance - tempTierBonus;
             
             const salesBonus = detailSettlement.totalBonus || 0;
             
@@ -5373,8 +5557,8 @@ const App = () => {
             if (isCompany) {
                 vat = Math.round(monthlyGross * CONFIG.vatRate);
             } else {
-                const isPartTime = selectedCoachForDetails.type?.startsWith('temp') || false;
-                if (!isPartTime && selectedCoachForDetails.type !== 'project') { 
+                const isPartTime = activeDetailCoach.type?.startsWith('temp') || false;
+                if (!isPartTime && activeDetailCoach.type !== 'project') { 
                     const lBracket = getLaborBracket(monthlyGross);
                     const hBracket = getHealthBracket(monthlyGross);
                     labor = Math.round(lBracket * CONFIG.laborRate * 0.2);
@@ -5393,7 +5577,7 @@ const App = () => {
             const suppHealth = detailSettlement.supplementaryHealthIns || 0;
             const otherDed = detailSettlement.otherDeduction || 0;
             
-            const totalEarnings = origBase + detailSettlement.professionalAllowance + classIncome + salesBonus + detailSettlement.projectBonus + detailSettlement.managerAllowance + detailSettlement.totalTransportFee + detailSettlement.totalEventSupport + detailSettlement.otherAllowance + vat;
+            const totalEarnings = origBase + detailSettlement.professionalAllowance + classIncome + salesBonus + tempTierBonus + detailSettlement.projectBonus + detailSettlement.managerAllowance + detailSettlement.totalTransportFee + detailSettlement.totalEventSupport + detailSettlement.otherAllowance + vat;
             const totalDeductions = labor + health + suppHealth + tax + otherDed + leaveDed;
             const netPay = totalEarnings - totalDeductions;
 
@@ -5432,7 +5616,7 @@ const App = () => {
 - 交通津貼：$${detailSettlement.totalTransportFee.toLocaleString()}
 - 其他津貼：$${detailSettlement.otherAllowance.toLocaleString()}
 - 銷售推廣獎金：$${salesBonus.toLocaleString()}
-- 出差活動薪資：$${detailSettlement.totalEventSupport.toLocaleString()}
+${tempTierBonus > 0 ? `- 承攬階梯完課獎金：$${tempTierBonus.toLocaleString()}\n` : ''}- 出差活動薪資：$${detailSettlement.totalEventSupport.toLocaleString()}
 
 二、扣除項目 (合計 $${totalDeductions.toLocaleString()})
 - 勞工保險：$${labor.toLocaleString()}
@@ -5551,6 +5735,9 @@ ${leaveDed > 0 ? `- 請假缺勤扣除：$${leaveDed.toLocaleString()}\n` : ''}
                                     <div className="flex justify-between p-3 border-b border-slate-100 text-sm font-bold text-slate-800"><span>交通津貼</span><span className="font-mono">{detailSettlement.totalTransportFee.toLocaleString()}</span></div>
                                     <div className="flex justify-between p-3 border-b border-slate-100 text-sm font-bold text-slate-800"><span>其他津貼</span><span className="font-mono">{detailSettlement.otherAllowance.toLocaleString()}</span></div>
                                     <div className="flex justify-between p-3 border-b border-slate-100 text-sm font-bold text-slate-800"><span>銷售推廣獎金</span><span className="font-mono">{salesBonus.toLocaleString()}</span></div>
+                                    {(isTempCoach(activeDetailCoach.type) || tempTierBonus > 0) && (
+                                      <div className="flex justify-between p-3 border-b border-slate-100 text-sm font-bold text-amber-700 bg-amber-50/40"><span>承攬階梯完課獎金</span><span className="font-mono">{tempTierBonus.toLocaleString()}</span></div>
+                                    )}
                                     <div className="flex justify-between p-3 border-b border-slate-100 text-sm font-bold text-slate-800"><span>出差活動薪資</span><span className="font-mono">{detailSettlement.totalEventSupport.toLocaleString()}</span></div>
                                     {isCompany && <div className="flex justify-between p-3 border-b border-slate-100 text-sm font-bold text-slate-800"><span>營業稅 (5%)</span><span className="font-mono">{vat.toLocaleString()}</span></div>}
                                     
