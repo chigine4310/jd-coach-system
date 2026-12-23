@@ -156,6 +156,28 @@ const getTempTierBonus = (type, totalClasses) => {
   return 0;
 };
 
+// 依上課時數取得一般標準課費 (用於一般課程、運動員專案、外出接活動分潤基準)
+const getStandardClassFeeByDuration = (duration) => {
+  if (!duration) return 2500;
+  const clean = String(duration).replace('athlete_', '');
+  if (clean === '30min' || clean === 'overtime30min') return 900;
+  if (clean === '60min' || clean === 'overtime60min') return 1800;
+  if (clean === '90min') return 2500;
+  if (clean === '120min') return 3400;
+  if (clean === '150min') return 4300;
+  const minsMatch = clean.match(/(\d+)\s*min/);
+  if (minsMatch) {
+    const mins = parseInt(minsMatch[1], 10);
+    if (mins <= 30) return 900;
+    if (mins <= 60) return 1800;
+    if (mins <= 90) return 2500;
+    if (mins <= 120) return 3400;
+    if (mins <= 150) return 4300;
+    return 4300 + Math.round(((mins - 150) / 30) * 900);
+  }
+  return 2500;
+};
+
 const getLaborBracket = (pay) => {
   const brackets = [27470, 28590, 30300, 31800, 33300, 34800, 36300, 38200, 40100, 42000, 43900, 45800];
   return brackets.find(b => b >= pay) || 45800;
@@ -432,7 +454,7 @@ const App = () => {
     if (!emp || emp.id === 'COMPANY_REVENUE') return { classPay: 0, bonus: 0, refAdj: 0, eventSupportPay: 0, total: 0, validClasses: 0 };
     
     const matchedCustomer = customers.find(c => c.name?.trim().toLowerCase() === log.customerName?.trim().toLowerCase());
-    const isActivity = matchedCustomer?.customerType === 'activity';
+    const isActivity = matchedCustomer?.customerType === 'activity' && !log.specialEventType;
     const isNewAthlete = log.classDuration?.startsWith('athlete_') && log.classDuration !== 'athlete_buy';
     const isOldAthlete = log.isAthleteProject && !isNewAthlete && log.classDuration !== 'athlete_buy';
     const isAthlete = isNewAthlete || isOldAthlete;
@@ -477,19 +499,11 @@ const App = () => {
       classPay = 500;
     } else if (log.classDuration === 'athlete_buy') {
       classPay = 0;
-    } else if (isNewAthlete) {
-      classPay = rawClsCount * 250;
-    } else if (isOldAthlete) {
-      classPay = rawClsCount * 750;
     } else {
-        const X = log.specialEventType?.startsWith('出差任務') ? 2500 : (
-            log.classFee ? Number(log.classFee) : (
-                log.classDuration === '150min' ? 4300 :
-                log.classDuration === '120min' ? 3400 :
-                log.classDuration === '60min' || log.classDuration === 'overtime60min' ? 1800 : 
-                log.classDuration === 'overtime30min' ? 900 : 2500
-            )
-        ); 
+        // 運動員專案與外出接活動皆統一依上課時數對應之一般標準課費，套用各教練職位抽成等級計算
+        const X = (isAthlete || log.specialEventType?.startsWith('出差任務'))
+          ? getStandardClassFeeByDuration(log.classDuration)
+          : (log.classFee ? Number(log.classFee) : getStandardClassFeeByDuration(log.classDuration));
         
         for (let i = 0; i < validClasses; i++) {
           cumulative += 1;
@@ -542,6 +556,33 @@ const App = () => {
     
     return { classPay: Math.round(classPay), bonus, refAdj, eventSupportPay, transportFee, total: Math.round(classPay + bonus + refAdj + eventSupportPay + transportFee), validClasses };
   };
+
+  // 統一依「當月累計堂數與職位抽成標準」預先計算每筆紀錄的教練所得，確保全館明細與月結表完全一致
+  const monthlyLogCalcMap = useMemo(() => {
+    const map = {};
+    const byMonthCoach = {};
+    dailyLogs.forEach(l => {
+      if (!l.date || !l.employeeId) return;
+      const m = l.date.slice(0, 7);
+      const key = `${m}_${l.employeeId}`;
+      if (!byMonthCoach[key]) byMonthCoach[key] = [];
+      byMonthCoach[key].push(l);
+    });
+
+    Object.values(byMonthCoach).forEach(logs => {
+      const emp = employees.find(e => e.id === logs[0].employeeId);
+      if (!emp) return;
+      const sorted = [...logs].sort((a, b) => (a.date || '').localeCompare(b.date || '') || (a.createdAt || '').localeCompare(b.createdAt || ''));
+      let cumulative = 0;
+      sorted.forEach(log => {
+        const calc = calculateEntrySalary(emp, log, cumulative, 0);
+        map[log.id] = calc;
+        cumulative += calc.validClasses;
+      });
+    });
+
+    return map;
+  }, [dailyLogs, employees, customers]);
 
   const calculateSettlement = (empId, month) => {
     const emp = employees.find(e => e.id === empId);
@@ -1276,12 +1317,7 @@ const App = () => {
         ...logData, 
         customerName: finalCustomerName,
         classDuration: logData.classDuration || '90min',
-        classFee: logData.classDuration?.startsWith('athlete_') ? 250 : (
-            logData.classDuration === '150min' ? 4300 :
-            logData.classDuration === '120min' ? 3400 :
-            logData.classDuration === '60min' || logData.classDuration === 'overtime60min' ? 1800 : 
-            logData.classDuration === 'overtime30min' ? 900 : 2500
-        ),
+        classFee: logData.classDuration === 'athlete_buy' ? 0 : getStandardClassFeeByDuration(logData.classDuration || '90min'),
         deductFromCustomerId: (logData.paymentMethod === '代扣' && logData.deductFromCustomerId) ? logData.deductFromCustomerId : '', 
         referralReceiverId: refReceiverId, 
         referralSourceId: refSourceId,
@@ -1720,7 +1756,7 @@ const App = () => {
       let customerInfo = row.customerName || '';
       if (!row.isOwn) customerInfo += " (轉介抽成)";
 
-      let projectInfo = row.specialEventType ? row.specialEventType :
+      let projectInfo = row.specialEventType ? (row.specialEventType.startsWith('出差任務') && row.classDuration ? `${row.specialEventType} (${row.classDuration})` : row.specialEventType) :
                         row.classDuration === 'athlete_buy' ? '儲值' :
                         row.classDuration?.startsWith('athlete_') ? `運動員專案` :
                         row.classDuration === '150min' ? '150 min 課程' :
@@ -2453,7 +2489,7 @@ const App = () => {
                       setLogData(prev => ({
                           ...prev, 
                           isAthleteProject: false, 
-                          classDuration: '', 
+                          classDuration: '90min', 
                           classes: '1', 
                           salesAthlete: '0', 
                           paymentMethod: '現金',
@@ -3539,7 +3575,7 @@ const App = () => {
                       🚀 進階體驗 90 分鐘
                     </button>
                     <button type="button" onClick={() => {
-                      setLogData(prev => ({...prev, specialEventType: '出差任務', companyRevenue: '', paymentMethod: '現金', classes: '1', customerName: '', eventSupportPay: ''}));
+                      setLogData(prev => ({...prev, specialEventType: '出差任務', classDuration: '90min', companyRevenue: '', paymentMethod: '現金', classes: '1', customerName: '', eventSupportPay: ''}));
                     }} className={`flex-1 py-3 px-2 rounded-xl text-xs md:text-sm font-black transition-all ${logData.specialEventType === '出差任務' ? 'bg-fuchsia-600 text-white shadow-md' : 'text-fuchsia-500 hover:bg-fuchsia-100'}`}>
                       💼 外出接活動 (自訂堂數/金額)
                     </button>
@@ -3664,11 +3700,20 @@ const App = () => {
                         <input type="number" required placeholder="隨喜收費金額(全歸教練)" className="w-full bg-fuchsia-50 border border-fuchsia-200 rounded-xl p-3 text-fuchsia-600 shadow-inner font-black outline-none" value={logData.companyRevenue} onChange={(e) => setLogData({...logData, companyRevenue: e.target.value})} />
                       ) : logData.specialEventType?.startsWith('出差任務') ? (
                         <div className="flex flex-col gap-3 w-full col-span-1 md:col-span-2">
-                          <div className="flex flex-col md:flex-row gap-2 w-full">
-                            <input type="number" placeholder="認列堂數" className="w-full md:w-1/3 bg-amber-50 border border-amber-200 rounded-xl p-3 text-amber-600 shadow-inner font-black outline-none" value={logData.classes} onChange={(e) => setLogData({...logData, classes: e.target.value})} />
-                            <input type="number" placeholder="公司實收費用(元)" className="w-full md:w-1/3 bg-indigo-50 border border-indigo-200 rounded-xl p-3 text-indigo-600 shadow-inner font-black outline-none" value={logData.companyRevenue} onChange={(e) => setLogData({...logData, companyRevenue: e.target.value})} />
-                            <input type="number" placeholder="發給教練活動薪資(元)" className="w-full md:w-1/3 bg-fuchsia-50 border border-fuchsia-200 rounded-xl p-3 text-fuchsia-600 shadow-inner font-black outline-none" value={logData.eventSupportPay} onChange={(e) => setLogData({...logData, eventSupportPay: e.target.value})} />
+                          <div className="grid grid-cols-1 md:grid-cols-4 gap-2 w-full">
+                            <select className="w-full bg-indigo-50 border border-indigo-200 rounded-xl p-3 text-indigo-700 shadow-inner font-black outline-none text-xs md:text-sm" value={logData.classDuration || '90min'} onChange={(e) => setLogData({...logData, classDuration: e.target.value})}>
+                              <option value="60min">60 分鐘 ($1,800)</option>
+                              <option value="90min">90 分鐘 ($2,500)</option>
+                              <option value="120min">120 分鐘 ($3,400)</option>
+                              <option value="150min">150 分鐘 ($4,300)</option>
+                            </select>
+                            <input type="number" placeholder="認列堂數" className="w-full bg-amber-50 border border-amber-200 rounded-xl p-3 text-amber-600 shadow-inner font-black outline-none" value={logData.classes} onChange={(e) => setLogData({...logData, classes: e.target.value})} />
+                            <input type="number" placeholder="公司實收費用(元)" className="w-full bg-indigo-50 border border-indigo-200 rounded-xl p-3 text-indigo-600 shadow-inner font-black outline-none" value={logData.companyRevenue} onChange={(e) => setLogData({...logData, companyRevenue: e.target.value})} />
+                            <input type="number" placeholder="額外活動津貼(選填)" className="w-full bg-fuchsia-50 border border-fuchsia-200 rounded-xl p-3 text-fuchsia-600 shadow-inner font-black outline-none" value={logData.eventSupportPay} onChange={(e) => setLogData({...logData, eventSupportPay: e.target.value})} />
                           </div>
+                          <p className="text-[10px] text-fuchsia-600 font-sans px-1">
+                            * 教練分潤將依所選時數（60 / 90 / 120 / 150 分鐘）與一般上課相同之各教練職位抽成等級自動計算。
+                          </p>
                           <div className="flex flex-col md:flex-row gap-2 w-full p-4 bg-slate-100 rounded-xl border border-slate-200">
                              <div className="flex-1 space-y-1">
                                 <p className="text-[10px] text-slate-500 uppercase tracking-widest font-black pl-1">車程距離 (公里)</p>
@@ -3826,20 +3871,7 @@ const App = () => {
                           const logCustomerObj = customers.find(c => c.name?.trim().toLowerCase() === log.customerName?.trim().toLowerCase());
                           const isActivityLog = logCustomerObj?.customerType === 'activity' && !log.specialEventType;
 
-                          const b = receiverCoach ? calculateEntrySalary(receiverCoach, log, dailyLogs.filter(l => l.employeeId === receiverCoach.id && (l.date < log.date || (l.date === log.date && (l.createdAt || '') < (log.createdAt || '')))).reduce((s, c) => {
-                             const lCust = customers.find(cust => cust.name?.trim().toLowerCase() === c.customerName?.trim().toLowerCase());
-                             const isAct = lCust?.customerType === 'activity' && !c.specialEventType;
-                             const isNewAth = c.classDuration?.startsWith('athlete_') && c.classDuration !== 'athlete_buy';
-                             const isOldAth = c.isAthleteProject && !isNewAth && c.classDuration !== 'athlete_buy';
-                             const rawCls = c.specialEventType ? (Number(c.classes) || 1) : (Number(c.classes) || 0);
-                             const isOvertimeLog = c.classDuration === 'overtime30min' || c.classDuration === 'overtime60min';
-                             
-                             let vCls = rawCls;
-                             if (isNewAth || isOldAth) vCls = 1;
-                             if (isAct || isOvertimeLog) vCls = 0;
-
-                             return s + vCls;
-                          }, 0)) : { total: 0 };
+                          const b = monthlyLogCalcMap[log.id] || { total: 0, classPay: 0, bonus: 0, refAdj: 0, eventSupportPay: 0, transportFee: 0, validClasses: 0 };
                           
                           const payer = customers.find(c => c.id === log.deductFromCustomerId);
                           let classCashRev = 0;
@@ -3878,7 +3910,7 @@ const App = () => {
                                   {logQueryType !== 'date' && <span className="text-[10px] bg-indigo-50 text-indigo-500 px-2 py-0.5 rounded border border-indigo-100 font-mono tracking-tighter">{log.date?.slice(5)}</span>}
                                   <span>{log.customerName}</span>
                                   {isActivityLog && !log.specialEventType && <span className="text-[10px] bg-indigo-600 text-white px-2 py-0.5 rounded border border-indigo-700 italic font-sans tracking-widest ml-1">專案活動</span>}
-                                  {log.specialEventType && <span className="text-[10px] bg-fuchsia-600 text-white px-2 py-0.5 rounded border border-fuchsia-700 italic font-sans tracking-widest ml-1">{log.specialEventType}</span>}
+                                  {log.specialEventType && <span className="text-[10px] bg-fuchsia-600 text-white px-2 py-0.5 rounded border border-fuchsia-700 italic font-sans tracking-widest ml-1">{log.specialEventType}{log.specialEventType.startsWith('出差任務') && log.classDuration ? ` (${log.classDuration})` : ''}</span>}
                                 </div>
                                 <div className="flex flex-col gap-1 text-[10px] mt-1">
                                   {payer && payer.name !== log.customerName && <div className="text-amber-600 bg-amber-50 px-2 py-0.5 rounded border border-amber-100 italic flex items-center gap-1 w-fit"><LinkIcon size={10}/> 代扣：{payer.name}</div>}
@@ -4043,7 +4075,7 @@ const App = () => {
                         </td>
                         <td className="px-5 py-5">
                           <div className="text-sm font-black text-slate-700 flex flex-col gap-1">
-                            {row.specialEventType ? row.specialEventType :
+                            {row.specialEventType ? (row.specialEventType.startsWith('出差任務') && row.classDuration ? `${row.specialEventType} (${row.classDuration})` : row.specialEventType) :
                              row.classDuration === 'athlete_buy' ? '運動員儲值' :
                              row.classDuration?.startsWith('athlete_') ? `運動員專案 (${row.classDuration.split('_')[1]})` :
                              row.classDuration === 'overtime30min' ? '加時 30 min (歷史)' :
@@ -4962,7 +4994,7 @@ const App = () => {
                                    onChange={(e) => {
                                      const mins = e.target.value;
                                      const pts = Math.max(1, Math.floor(Number(mins) / 30)).toString();
-                                     setEditingLog({...editingLog, classDuration: `athlete_${mins}min`, classes: pts, classFee: 250});
+                                     setEditingLog({...editingLog, classDuration: `athlete_${mins}min`, classes: pts, classFee: getStandardClassFeeByDuration(`athlete_${mins}min`)});
                                  }} />
                                  <span className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400 text-[10px] font-black uppercase">分鐘數</span>
                              </div>
@@ -5435,7 +5467,7 @@ const App = () => {
                           </td>
                           <td className="px-5 py-5">
                             <div className="text-sm font-black text-slate-700 flex flex-col gap-1">
-                              {row.specialEventType ? row.specialEventType :
+                              {row.specialEventType ? (row.specialEventType.startsWith('出差任務') && row.classDuration ? `${row.specialEventType} (${row.classDuration})` : row.specialEventType) :
                                row.classDuration === 'athlete_buy' ? '運動員儲值' :
                                row.classDuration?.startsWith('athlete_') ? `運動員專案 (${row.classDuration.split('_')[1]})` :
                                row.classDuration === 'overtime30min' ? '加時 30 min (歷史)' :
